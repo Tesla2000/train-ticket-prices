@@ -4,6 +4,7 @@ import json
 import re
 from datetime import datetime
 from decimal import Decimal
+from itertools import starmap
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -169,6 +170,20 @@ class _BilkomPriceResponse(BaseModel):
     journey_prices: tuple[_BilkomPrice, ...] = Field(alias="journeyPrices")
 
 
+class _BilkomRoute(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    origin: str
+    destination: str
+
+
+class _PricedTrip(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    trip: _BilkomTrip
+    price: _BilkomPrice
+
+
 class BilkomPriceSourceService(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -180,31 +195,77 @@ class BilkomPriceSourceService(BaseModel):
     async def fetch_quotes(
         self, alert: PriceAlert
     ) -> tuple[PriceQuote, ...] | httpx.HTTPError | ValidationError:
-        origin = await self._station_hafas_id(alert.origin)
-        if not isinstance(origin, str):
-            return origin
-        destination = await self._station_hafas_id(alert.destination)
-        if not isinstance(destination, str):
-            return destination
-        trips = await self._trips(alert, origin, destination)
+        trips = await self._departing_trips(alert)
         if not isinstance(trips, tuple):
             return trips
-        in_range = tuple(
+        return await self._priced_quotes(alert, trips)
+
+    async def _departing_trips(
+        self, alert: PriceAlert
+    ) -> tuple[_BilkomTrip, ...] | httpx.HTTPError | ValidationError:
+        route = await self._route(alert)
+        if not isinstance(route, _BilkomRoute):
+            return route
+        return await self._trips_from(alert, route)
+
+    async def _trips_from(
+        self, alert: PriceAlert, route: _BilkomRoute
+    ) -> tuple[_BilkomTrip, ...] | httpx.HTTPError:
+        trips = await self._trips(alert, route)
+        if not isinstance(trips, tuple):
+            return trips
+        return tuple(
             trip
             for trip in trips
             if alert.departure.contains(trip.offered_trains[0].departure)
         )
-        batches = tuple(
-            _BilkomJourneyRequest(
-                journeyPrices=in_range[index : index + TRIPS_PER_REQUEST]
-            )
-            for index in range(0, len(in_range), TRIPS_PER_REQUEST)
-        )
+
+    async def _route(
+        self, alert: PriceAlert
+    ) -> _BilkomRoute | httpx.HTTPError | ValidationError:
+        origin = await self._station_hafas_id(alert.origin)
+        if not isinstance(origin, str):
+            return origin
+        return await self._route_from(alert, origin)
+
+    async def _route_from(
+        self, alert: PriceAlert, origin: str
+    ) -> _BilkomRoute | httpx.HTTPError | ValidationError:
+        destination = await self._station_hafas_id(alert.destination)
+        if not isinstance(destination, str):
+            return destination
+        return _BilkomRoute(origin=origin, destination=destination)
+
+    async def _priced_quotes(
+        self, alert: PriceAlert, trips: tuple[_BilkomTrip, ...]
+    ) -> tuple[PriceQuote, ...]:
+        batches = self._batches(trips)
         responses = tuple(
             await asyncio.gather(*(self._prices(batch) for batch in batches))
         )
+        priced = self._priced_trips(batches, responses)
+        return tuple(self._quote(alert, item) for item in priced)
+
+    @staticmethod
+    def _batches(
+        trips: tuple[_BilkomTrip, ...],
+    ) -> tuple[_BilkomJourneyRequest, ...]:
         return tuple(
-            self._quote(alert, trip, price)
+            _BilkomJourneyRequest(
+                journeyPrices=trips[index : index + TRIPS_PER_REQUEST]
+            )
+            for index in range(0, len(trips), TRIPS_PER_REQUEST)
+        )
+
+    @staticmethod
+    def _priced_trips(
+        batches: tuple[_BilkomJourneyRequest, ...],
+        responses: tuple[
+            _BilkomPriceResponse | httpx.HTTPError | ValidationError, ...
+        ],
+    ) -> tuple[_PricedTrip, ...]:
+        return tuple(
+            _PricedTrip(trip=trip, price=price)
             for batch, response in zip(batches, responses, strict=True)
             if isinstance(response, _BilkomPriceResponse)
             for trip, price in zip(
@@ -216,26 +277,33 @@ class BilkomPriceSourceService(BaseModel):
     async def _station_hafas_id(
         self, station: Station
     ) -> str | httpx.HTTPError | ValidationError:
+        found = await self._search_stations(station)
+        if not isinstance(found, _BilkomStationSearch):
+            return found
+        return found.stations[0].id if found.stations else ""
+
+    async def _search_stations(
+        self, station: Station
+    ) -> _BilkomStationSearch | httpx.HTTPError | ValidationError:
         name = station.value.replace("-", " ").title()
         try:
             response = await self.client.get(
                 f"{BASE_URL}/stacje/szukaj", params={"q": name}
             )
             response.raise_for_status()
-            found = _BilkomStationSearch.model_validate(response.json())
+            return _BilkomStationSearch.model_validate(response.json())
         except (httpx.HTTPError, ValidationError) as error:
             return error
-        return found.stations[0].id if found.stations else ""
 
     async def _trips(
-        self, alert: PriceAlert, origin: str, destination: str
+        self, alert: PriceAlert, route: _BilkomRoute
     ) -> tuple[_BilkomTrip, ...] | httpx.HTTPError:
         try:
             response = await self.client.get(
                 f"{BASE_URL}/podroz",
                 params={
-                    "poczatkowa": origin,
-                    "docelowa": destination,
+                    "poczatkowa": route.origin,
+                    "docelowa": route.destination,
                     "data": alert.departure.start.strftime(
                         DEPARTURE_QUERY_FORMAT
                     ),
@@ -247,29 +315,34 @@ class BilkomPriceSourceService(BaseModel):
         return self._parse_trips(response.text)
 
     def _parse_trips(self, page: str) -> tuple[_BilkomTrip, ...]:
-        trips = []
-        for attributes, block in TRIP_PATTERN.findall(page):
-            tag = _BilkomTripTag.model_validate(
-                dict(ATTRIBUTE_PATTERN.findall(attributes))
+        trips = starmap(self._parse_trip, TRIP_PATTERN.findall(page))
+        return tuple(trip for trip in trips if trip is not None)
+
+    @classmethod
+    def _parse_trip(cls, attributes: str, block: str) -> _BilkomTrip | None:
+        tag = _BilkomTripTag.model_validate(
+            dict(ATTRIBUTE_PATTERN.findall(attributes))
+        )
+        offered = cls._offered_trains(block)
+        if not offered:
+            return None
+        return _BilkomTrip(
+            id=tag.id, tripId=tag.trip_id, offeredTrains=offered
+        )
+
+    @classmethod
+    def _offered_trains(cls, block: str) -> tuple[_BilkomOfferedTrain, ...]:
+        tags = tuple(
+            _BILKOM_METADATA_TAG.validate_python(
+                dict(ATTRIBUTE_PATTERN.findall(meta))
             )
-            tags = tuple(
-                _BILKOM_METADATA_TAG.validate_python(
-                    dict(ATTRIBUTE_PATTERN.findall(meta))
-                )
-                for meta in METADATA_PATTERN.findall(block)
-            )
-            offered = tuple(
-                self._offered_train(tag)
-                for tag in tags
-                if isinstance(tag, _BilkomTrainTag)
-            )
-            if offered:
-                trips.append(
-                    _BilkomTrip(
-                        id=tag.id, tripId=tag.trip_id, offeredTrains=offered
-                    )
-                )
-        return tuple(trips)
+            for meta in METADATA_PATTERN.findall(block)
+        )
+        return tuple(
+            cls._offered_train(tag)
+            for tag in tags
+            if isinstance(tag, _BilkomTrainTag)
+        )
 
     async def _prices(
         self, batch: _BilkomJourneyRequest
@@ -305,16 +378,14 @@ class BilkomPriceSourceService(BaseModel):
         )
 
     @staticmethod
-    def _quote(
-        alert: PriceAlert, trip: _BilkomTrip, price: _BilkomPrice
-    ) -> BilkomPriceQuote:
-        first = trip.offered_trains[0]
+    def _quote(alert: PriceAlert, priced: _PricedTrip) -> BilkomPriceQuote:
+        first = priced.trip.offered_trains[0]
         return BilkomPriceQuote(
             origin=alert.origin,
             destination=alert.destination,
             departure=first.departure,
             train_label=first.train_number,
-            price_pln=Decimal(price.total_price) / 100,
+            price_pln=Decimal(priced.price.total_price) / 100,
         )
 
     @staticmethod

@@ -1,7 +1,9 @@
-from typing import Annotated
-
-from pydantic import Field
-
+from train_ticket_prices.price_source._any_price_source import (
+    AnyPriceQuote as AnyPriceQuote,
+)
+from train_ticket_prices.price_source._any_price_source import (
+    AnyPriceSourceService as AnyPriceSourceService,
+)
 from train_ticket_prices.price_source._price_quote import (
     PriceQuote as PriceQuote,
 )
@@ -20,15 +22,6 @@ from train_ticket_prices.price_source.koleo import (
 from train_ticket_prices.price_source.types import (
     PriceSourceType as PriceSourceType,
 )
-
-AnyPriceSourceService = Annotated[
-    BilkomPriceSourceService | KoleoPriceSourceService,
-    Field(discriminator="type"),
-]
-AnyPriceQuote = Annotated[
-    BilkomPriceQuote | KoleoPriceQuote,
-    Field(discriminator="source"),
-]
 
 __all__ = [
     "AnyPriceQuote",

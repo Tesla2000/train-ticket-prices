@@ -10,5 +10,9 @@ class NtfyDropKeyService(BaseModel):
     key_tokens: int = 5
 
     def extract_key(self, line: str) -> str:
-        """Route and departure only, so a train listed by one source is not repeated by another."""
+        """Route and departure only, so a train listed by one source is not repeated by another.
+
+        Returns:
+            The first key_tokens whitespace-separated tokens of the line.
+        """
         return " ".join(line.split()[: self.key_tokens])

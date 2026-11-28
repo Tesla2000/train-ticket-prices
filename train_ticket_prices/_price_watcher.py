@@ -40,12 +40,14 @@ class PriceWatcher(BaseModel):
 
     async def run(self, alerts: tuple[PriceAlert, ...]) -> None:
         self._seen.clear()
-        while True:
-            await self._notify_new_drops(alerts)
-            await self._flush()
-            if self.interval_seconds is None:
-                return
+        await self._check_once(alerts)
+        while self.interval_seconds is not None:
             await asyncio.sleep(self.interval_seconds)
+            await self._check_once(alerts)
+
+    async def _check_once(self, alerts: tuple[PriceAlert, ...]) -> None:
+        await self._notify_new_drops(alerts)
+        await self._flush()
 
     async def _notify_new_drops(self, alerts: tuple[PriceAlert, ...]) -> None:
         for alert, source in product(alerts, self.sources):

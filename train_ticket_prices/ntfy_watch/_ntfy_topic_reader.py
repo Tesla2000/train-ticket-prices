@@ -71,18 +71,29 @@ class NtfyTopicReader(BaseModel):
     async def read_messages(
         self, since: NtfySince
     ) -> tuple[str, ...] | Exception:
+        response = await self._fetch(since)
+        if isinstance(response, httpx.HTTPError):
+            return response
+        return self._messages(response.text)
+
+    async def _fetch(
+        self, since: NtfySince
+    ) -> httpx.Response | httpx.HTTPError:
         try:
             response = await self.client.get(
                 f"{self.server_url}/{self.topic}/json",
                 params={"poll": "1", "since": since.root},
             )
-            response.raise_for_status()
+            return response.raise_for_status()
         except httpx.HTTPError as error:
             return error
+
+    @staticmethod
+    def _messages(text: str) -> tuple[str, ...] | ValidationError:
         try:
             events = tuple(
                 _NtfyEventLine.model_validate_json(line).root
-                for line in response.text.splitlines()
+                for line in text.splitlines()
                 if line.strip()
             )
         except ValidationError as error:

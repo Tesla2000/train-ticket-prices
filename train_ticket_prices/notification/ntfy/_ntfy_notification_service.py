@@ -45,37 +45,58 @@ class NtfyNotificationService(BaseModel):
     )
 
     async def notify(self, quote: PriceQuote) -> None:
-        key = self.keys.extract_key(self.messages.format_message(quote))
-        if key in self.sent:
-            self.logger.info(
-                "skipped, already in history: %s (%s)",
-                key,
-                quote.source.value,
-            )
-        elif key in {
-            self.keys.extract_key(self.messages.format_message(queued))
-            for queued in self.pending
-        }:
-            self.logger.info(
-                "skipped, already listed this run: %s (%s)",
-                key,
-                quote.source.value,
-            )
-        else:
+        reason = self._skip_reason(quote)
+        if reason is None:
             self.pending.append(quote)
+        else:
+            self.logger.info(
+                "skipped, %s: %s (%s)",
+                reason,
+                self._key(quote),
+                quote.source.value,
+            )
 
     async def flush(self) -> httpx.HTTPError | None:
-        """Posts queued drops in batches under the size limit, then clears the queue."""
+        """Posts queued drops in batches under the size limit, then clears the queue.
+
+        Returns:
+            The first HTTP error met while posting, or None when every batch posted.
+        """
         contents = self.batcher.batch_messages(tuple(self.pending))
         self.pending.clear()
+        return await self._post_all(contents)
+
+    def _key(self, quote: PriceQuote) -> str:
+        return self.keys.extract_key(self.messages.format_message(quote))
+
+    def _skip_reason(self, quote: PriceQuote) -> str | None:
+        key = self._key(quote)
+        if key in self.sent:
+            return "already in history"
+        return (
+            "already listed this run" if key in self._queued_keys() else None
+        )
+
+    def _queued_keys(self) -> set[str]:
+        return {self._key(queued) for queued in self.pending}
+
+    async def _post_all(
+        self, contents: tuple[str, ...]
+    ) -> httpx.HTTPError | None:
         for content in contents:
-            try:
-                response = await self.client.post(
-                    f"{self.server_url}/{self.topic}",
-                    content=content,
-                    headers={"Title": self.title},
-                )
-                response.raise_for_status()
-            except httpx.HTTPError as error:
+            error = await self._post(content)
+            if error is not None:
                 return error
+        return None
+
+    async def _post(self, content: str) -> httpx.HTTPError | None:
+        try:
+            response = await self.client.post(
+                f"{self.server_url}/{self.topic}",
+                content=content,
+                headers={"Title": self.title},
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as error:
+            return error
         return None

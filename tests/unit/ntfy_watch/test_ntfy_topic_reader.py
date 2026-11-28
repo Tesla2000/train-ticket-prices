@@ -10,6 +10,16 @@ from train_ticket_prices.ntfy_watch import (
     NtfyTopicReader,
 )
 
+MESSAGE_LINES = "\n".join(
+    [
+        json.dumps({"event": "open"}),
+        json.dumps({"event": "message", "message": "a"}),
+        json.dumps({"event": "message", "message": "b"}),
+        "",
+        json.dumps({"event": "message", "message": "c"}),
+    ]
+)
+
 
 def reader(transport: httpx.MockTransport) -> NtfyTopicReader:
     return NtfyTopicReader(
@@ -20,26 +30,29 @@ def reader(transport: httpx.MockTransport) -> NtfyTopicReader:
 @pytest.mark.unit
 @run_async
 async def test_returns_only_message_events_oldest_first() -> None:
-    body = "\n".join(
-        [
-            json.dumps({"event": "open"}),
-            json.dumps({"event": "message", "message": "a"}),
-            json.dumps({"event": "message", "message": "b"}),
-            "",
-            json.dumps({"event": "message", "message": "c"}),
-        ]
+    transport = httpx.MockTransport(
+        lambda _request: httpx.Response(200, text=MESSAGE_LINES)
     )
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/trains/json"
-        assert request.url.params["since"] == "12h"
-        return httpx.Response(200, text=body)
-
-    result = await reader(httpx.MockTransport(handler)).read_messages(
-        NtfySince("12h")
-    )
+    result = await reader(transport).read_messages(NtfySince("12h"))
 
     assert result == ("a", "b", "c")
+
+
+@pytest.mark.unit
+@run_async
+async def test_requests_topic_json_polling_the_since_window() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, text="")
+
+    await reader(httpx.MockTransport(handler)).read_messages(NtfySince("12h"))
+
+    assert [
+        (request.url.path, request.url.params["since"]) for request in seen
+    ] == [("/trains/json", "12h")]
 
 
 @pytest.mark.unit
