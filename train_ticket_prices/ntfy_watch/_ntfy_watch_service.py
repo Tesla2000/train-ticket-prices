@@ -39,9 +39,6 @@ class NtfyWatchService(BaseModel):
 
     async def run_once(self) -> None:
         alerts = await self.config.load_alerts()
-        if isinstance(alerts, Exception):
-            self.logger.warning("config unavailable: %s", alerts)
-            return
         sent_messages = await self.history.read_messages(self.window)
         if isinstance(sent_messages, Exception):
             self.logger.warning(
