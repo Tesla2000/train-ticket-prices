@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, InstanceOf, ValidationError
 
-from train_ticket_prices.models import PriceAlert
+from train_ticket_prices.models import DepartureRange, PriceAlert
 from train_ticket_prices.price_source._price_quote import PriceQuote
 from train_ticket_prices.price_source.koleo._koleo_price_quote import (
     KoleoPriceQuote,
@@ -54,6 +54,30 @@ class _KoleoPrice(BaseModel):
     purchasable: bool
 
 
+class _KoleoRoute(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    start_id: int
+    end_id: int
+
+
+class _KoleoCrawl(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    route: _KoleoRoute
+    window: DepartureRange
+    after: datetime
+    found: tuple[_KoleoConnection, ...] = ()
+    done: bool = False
+
+
+class _PricedConnection(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    connection: _KoleoConnection
+    price: _KoleoPrice
+
+
 class KoleoPriceSourceService(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -65,29 +89,51 @@ class KoleoPriceSourceService(BaseModel):
     async def fetch_quotes(
         self, alert: PriceAlert
     ) -> tuple[PriceQuote, ...] | httpx.HTTPError | ValidationError:
+        connections = await self._departing_connections(alert)
+        if not isinstance(connections, tuple):
+            return connections
+        return await self._priced_quotes(alert, connections)
+
+    async def _departing_connections(
+        self, alert: PriceAlert
+    ) -> tuple[_KoleoConnection, ...] | httpx.HTTPError | ValidationError:
         stations = await self._stations()
         if not isinstance(stations, tuple):
             return stations
-        start_id = self._station_id(stations, alert.origin)
-        end_id = self._station_id(stations, alert.destination)
-        if start_id is None or end_id is None:
+        return await self._connections_on(alert, stations)
+
+    async def _connections_on(
+        self, alert: PriceAlert, stations: tuple[_KoleoStation, ...]
+    ) -> tuple[_KoleoConnection, ...] | httpx.HTTPError | ValidationError:
+        route = self._route(alert, stations)
+        if route is None:
             return ()
-        connections = await self._connections(alert, start_id, end_id)
+        return await self._within(alert, route)
+
+    async def _within(
+        self, alert: PriceAlert, route: _KoleoRoute
+    ) -> tuple[_KoleoConnection, ...] | httpx.HTTPError | ValidationError:
+        connections = await self._connections(route, alert.departure)
         if not isinstance(connections, tuple):
             return connections
-        within = tuple(
+        return tuple(
             connection
             for connection in connections
             if alert.departure.contains(self._local(connection.departure))
         )
+
+    async def _priced_quotes(
+        self, alert: PriceAlert, connections: tuple[_KoleoConnection, ...]
+    ) -> tuple[PriceQuote, ...]:
         prices = await asyncio.gather(
-            *(self._price(connection.uuid) for connection in within)
+            *(self._price(connection.uuid) for connection in connections)
         )
-        return tuple(
-            self._quote(alert, connection, price)
-            for connection, price in zip(within, prices, strict=True)
+        priced = tuple(
+            _PricedConnection(connection=connection, price=price)
+            for connection, price in zip(connections, prices, strict=True)
             if isinstance(price, _KoleoPrice) and price.purchasable
         )
+        return tuple(self._quote(alert, item) for item in priced)
 
     async def _stations(
         self,
@@ -104,37 +150,57 @@ class KoleoPriceSourceService(BaseModel):
             return error
 
     async def _connections(
-        self, alert: PriceAlert, start_id: int, end_id: int
+        self, route: _KoleoRoute, window: DepartureRange
     ) -> tuple[_KoleoConnection, ...] | httpx.HTTPError | ValidationError:
-        found: tuple[_KoleoConnection, ...] = ()
-        after = alert.departure.start
-        while True:
-            page = await self._search(start_id, end_id, after)
-            if not isinstance(page, tuple):
-                return page
-            known = {connection.uuid for connection in found}
-            fresh = tuple(c for c in page if c.uuid not in known)
-            if not fresh:
-                break
-            found += fresh
-            last = max(
-                self._local(connection.departure) for connection in fresh
-            )
-            if last >= alert.departure.end:
-                break
-            after = last
-        return found
+        return await self._crawl(
+            _KoleoCrawl(route=route, window=window, after=window.start)
+        )
+
+    async def _crawl(
+        self, crawl: _KoleoCrawl
+    ) -> tuple[_KoleoConnection, ...] | httpx.HTTPError | ValidationError:
+        advanced = await self._advance(crawl)
+        if not isinstance(advanced, _KoleoCrawl):
+            return advanced
+        return advanced.found if advanced.done else await self._crawl(advanced)
+
+    async def _advance(
+        self, crawl: _KoleoCrawl
+    ) -> _KoleoCrawl | httpx.HTTPError | ValidationError:
+        page = await self._search(crawl.route, crawl.after)
+        if not isinstance(page, tuple):
+            return page
+        return self._absorb(crawl, page)
+
+    @staticmethod
+    def _absorb(
+        crawl: _KoleoCrawl, page: tuple[_KoleoConnection, ...]
+    ) -> _KoleoCrawl:
+        known = {connection.uuid for connection in crawl.found}
+        fresh = tuple(
+            connection for connection in page if connection.uuid not in known
+        )
+        if not fresh:
+            return crawl.model_copy(update={"done": True})
+        last = max(KoleoPriceSourceService._local(c.departure) for c in fresh)
+        return _KoleoCrawl(
+            route=crawl.route,
+            window=crawl.window,
+            after=last,
+            found=(*crawl.found, *fresh),
+            done=last >= crawl.window.end,
+        )
 
     async def _search(
-        self, start_id: int, end_id: int, after: datetime
+        self, route: _KoleoRoute, after: datetime
     ) -> tuple[_KoleoConnection, ...] | httpx.HTTPError | ValidationError:
         try:
             response = await self.client.post(
                 f"{BASE_URL}/eol_connections/search",
                 headers=SEARCH_HEADERS,
                 json={
-                    "start_id": start_id,
-                    "end_id": end_id,
+                    "start_id": route.start_id,
+                    "end_id": route.end_id,
                     "departure_after": after.strftime(TIME_FORMAT),
                     "only_direct": False,
                 },
@@ -161,18 +227,27 @@ class KoleoPriceSourceService(BaseModel):
             return error
 
     def _quote(
-        self,
-        alert: PriceAlert,
-        connection: _KoleoConnection,
-        price: _KoleoPrice,
+        self, alert: PriceAlert, priced: _PricedConnection
     ) -> KoleoPriceQuote:
         return KoleoPriceQuote(
             origin=alert.origin,
             destination=alert.destination,
-            departure=self._local(connection.departure),
-            train_label=connection.legs[0].train_full_name,
-            price_pln=price.price,
+            departure=self._local(priced.connection.departure),
+            train_label=priced.connection.legs[0].train_full_name,
+            price_pln=priced.price.price,
         )
+
+    @staticmethod
+    def _route(
+        alert: PriceAlert, stations: tuple[_KoleoStation, ...]
+    ) -> _KoleoRoute | None:
+        start_id = KoleoPriceSourceService._station_id(stations, alert.origin)
+        end_id = KoleoPriceSourceService._station_id(
+            stations, alert.destination
+        )
+        if start_id is None or end_id is None:
+            return None
+        return _KoleoRoute(start_id=start_id, end_id=end_id)
 
     @staticmethod
     def _station_id(
@@ -183,7 +258,7 @@ class KoleoPriceSourceService(BaseModel):
                 found.id
                 for found in stations
                 if station.value
-                in (found.name_slug, f"{found.name_slug}-{found.id}")
+                in {found.name_slug, f"{found.name_slug}-{found.id}"}
             ),
             None,
         )

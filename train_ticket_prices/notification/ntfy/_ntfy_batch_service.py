@@ -21,16 +21,21 @@ class NtfyBatchService(BaseModel):
     def batch_messages(
         self, quotes: tuple[PriceQuote, ...]
     ) -> tuple[str, ...]:
-        """Joins drops into bodies of at most max_body_bytes, so ntfy keeps them as text."""
-        batches: list[str] = []
-        for quote in quotes:
-            text = self.messages.format_message(quote)
-            if (
-                batches
-                and len(f"{batches[-1]}{self.separator}{text}".encode())
-                <= self.max_body_bytes
-            ):
-                batches[-1] = f"{batches[-1]}{self.separator}{text}"
-            else:
-                batches.append(text)
-        return tuple(batches)
+        """Joins drops into bodies of at most max_body_bytes, so ntfy keeps them as text.
+
+        Returns:
+            Message bodies, each within the size limit.
+        """
+        texts = tuple(self.messages.format_message(quote) for quote in quotes)
+        batches: tuple[str, ...] = ()
+        for text in texts:
+            batches = self._join(batches, text)
+        return batches
+
+    def _join(self, batches: tuple[str, ...], text: str) -> tuple[str, ...]:
+        if batches and self._fits(f"{batches[-1]}{self.separator}{text}"):
+            return (*batches[:-1], f"{batches[-1]}{self.separator}{text}")
+        return (*batches, text)
+
+    def _fits(self, body: str) -> bool:
+        return len(body.encode()) <= self.max_body_bytes

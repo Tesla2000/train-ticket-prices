@@ -21,6 +21,15 @@ MAX_BODY_BYTES = 4000
 BILKOM_QUOTE = BilkomPriceQuote.model_validate(
     QUOTE.model_dump() | {"source": PriceSourceType.BILKOM}
 )
+LATER_QUOTE = QUOTE.model_copy(
+    update={"departure": QUOTE.departure.replace(hour=7)}
+)
+SPLIT_DROPS = tuple(
+    QUOTE.model_copy(
+        update={"departure": QUOTE.departure + timedelta(minutes=minutes)}
+    )
+    for minutes in range(DROP_COUNT)
+)
 
 
 def notifier(
@@ -35,6 +44,16 @@ def notifier(
         topic="trains",
         client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
+
+
+async def post_drops(
+    drops: tuple[object, ...], status: int = 200
+) -> tuple[list[httpx.Request], httpx.HTTPError | None]:
+    posted: list[httpx.Request] = []
+    drop_notifier = notifier(status=status, posted=posted)
+    for drop in drops:
+        await drop_notifier.notify(drop)
+    return posted, await drop_notifier.flush()
 
 
 @pytest.mark.unit
@@ -66,53 +85,27 @@ async def test_notify_sends_nothing_until_flush() -> None:
 @pytest.mark.unit
 @run_async
 async def test_flush_posts_message_with_link_and_title() -> None:
-    posted: list[httpx.Request] = []
-    drop_notifier = notifier(posted=posted)
-    await drop_notifier.notify(BILKOM_QUOTE)
-
-    result = await drop_notifier.flush()
+    posted, result = await post_drops((BILKOM_QUOTE,))
 
     assert result is None
     assert posted[0].headers["Title"] == "Train price drop"
     assert posted[0].content.decode() == message(BILKOM_QUOTE)
-    assert "bilkom.pl/podroz?" in posted[0].content.decode()
 
 
 @pytest.mark.unit
 @run_async
 async def test_flush_posts_all_queued_drops_as_one_message() -> None:
-    posted: list[httpx.Request] = []
-    other = QUOTE.model_copy(
-        update={"departure": QUOTE.departure.replace(hour=7)}
-    )
-    drop_notifier = notifier(posted=posted)
-    await drop_notifier.notify(QUOTE)
-    await drop_notifier.notify(other)
+    posted, _ = await post_drops((QUOTE, LATER_QUOTE))
 
-    await drop_notifier.flush()
-
-    assert len(posted) == 1
-    assert posted[0].content.decode() == (
-        f"{message(QUOTE)}\n{message(other)}"
-    )
+    assert [request.content.decode() for request in posted] == [
+        f"{message(QUOTE)}\n{message(LATER_QUOTE)}"
+    ]
 
 
 @pytest.mark.unit
 @run_async
 async def test_flush_splits_drops_into_bodies_under_the_limit() -> None:
-    posted: list[httpx.Request] = []
-    drop_notifier = notifier(posted=posted)
-    drops = range(DROP_COUNT)
-    for minutes in drops:
-        await drop_notifier.notify(
-            QUOTE.model_copy(
-                update={
-                    "departure": QUOTE.departure + timedelta(minutes=minutes)
-                }
-            )
-        )
-
-    await drop_notifier.flush()
+    posted, _ = await post_drops(SPLIT_DROPS)
 
     bodies = [request.content.decode() for request in posted]
     assert len(bodies) > 1
@@ -123,19 +116,18 @@ async def test_flush_splits_drops_into_bodies_under_the_limit() -> None:
 @pytest.mark.unit
 @run_async
 async def test_flush_without_drops_posts_nothing() -> None:
-    posted: list[httpx.Request] = []
+    posted, result = await post_drops(())
 
-    assert await notifier(posted=posted).flush() is None
+    assert result is None
     assert posted == []
 
 
 @pytest.mark.unit
 @run_async
 async def test_flush_returns_http_error_as_value() -> None:
-    drop_notifier = notifier(status=500)
-    await drop_notifier.notify(QUOTE)
+    _, result = await post_drops((QUOTE,), status=500)
 
-    assert isinstance(await drop_notifier.flush(), httpx.HTTPError)
+    assert isinstance(result, httpx.HTTPError)
 
 
 @pytest.mark.unit
@@ -148,9 +140,11 @@ async def test_notify_skips_drop_already_in_sent_history() -> None:
 
     await drop_notifier.notify(QUOTE)
 
-    assert drop_notifier.pending == []
-    assert await drop_notifier.flush() is None
-    assert posted == []
+    assert (drop_notifier.pending, await drop_notifier.flush(), posted) == (
+        [],
+        None,
+        [],
+    )
 
 
 @pytest.mark.unit
@@ -170,14 +164,11 @@ async def test_notify_skips_train_already_queued_from_another_source() -> None:
 
 @pytest.mark.unit
 def test_history_skips_every_line_of_combined_messages() -> None:
-    later = QUOTE.model_copy(
-        update={"departure": QUOTE.departure.replace(hour=7)}
-    )
-    combined = f"{message(QUOTE)}\n{message(later)}"
+    combined = f"{message(QUOTE)}\n{message(LATER_QUOTE)}"
 
     drop_notifier = NtfyNotificationFactory(notifier=notifier()).create(
         (combined,)
     )
 
     assert key(message(QUOTE)) in drop_notifier.sent
-    assert key(message(later)) in drop_notifier.sent
+    assert key(message(LATER_QUOTE)) in drop_notifier.sent

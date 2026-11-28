@@ -8,7 +8,8 @@ class NtfyDropMessageService(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    def format_message(self, quote: PriceQuote) -> str:
+    @staticmethod
+    def format_message(quote: PriceQuote) -> str:
         return (
             f"{quote.origin.value} -> {quote.destination.value} "
             f"{quote.departure:%d.%m %H:%M} {quote.train_label}: "
