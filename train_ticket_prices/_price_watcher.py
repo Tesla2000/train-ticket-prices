@@ -53,7 +53,13 @@ class PriceWatcher(BaseModel):
         for alert, source in product(alerts, self.sources):
             quotes = await source.fetch_quotes(alert)
             if isinstance(quotes, Exception):
-                self.logger.warning("source failed: %s", quotes)
+                self.logger.warning(
+                    "%s failed for %s -> %s: %s",
+                    source.type,
+                    alert.origin,
+                    alert.destination,
+                    str(quotes) or type(quotes).__name__,
+                )
                 continue
             await self._notify_below_threshold(alert, quotes)
 

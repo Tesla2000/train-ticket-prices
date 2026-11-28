@@ -2,6 +2,7 @@ import runpy
 import sys
 from datetime import datetime
 from decimal import Decimal
+from logging import Logger
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -13,7 +14,7 @@ from tests.unit.notification.test_notification_services import QUOTE
 from tests.unit.price_source.fixtures import WARSAW, run_async
 from train_ticket_prices import Main, PriceWatcher
 from train_ticket_prices.models import DepartureRange, PriceAlert
-from train_ticket_prices.price_source import PriceQuote
+from train_ticket_prices.price_source import PriceQuote, PriceSourceType
 from train_ticket_prices.stations import Station
 
 ALERT = PriceAlert(
@@ -30,10 +31,10 @@ STOP_AFTER_CALLS = 2
 INTERVAL_SECONDS = 60
 
 
-class FakeSource:
-    def __init__(self, result: object) -> None:
-        self.result = result
-        self.calls = 0
+class FakeSource(BaseModel):
+    type: PriceSourceType = PriceSourceType.KOLEO
+    result: object
+    calls: int = 0
 
     async def fetch_quotes(self, _watch: PriceAlert) -> object:
         self.calls += 1
@@ -75,7 +76,9 @@ def main(
 async def test_notifies_only_quotes_below_threshold() -> None:
     notifier = FakeNotifier()
 
-    await main((FakeSource((QUOTE, EXPENSIVE)),), (notifier,)).run((ALERT,))
+    await main((FakeSource(result=(QUOTE, EXPENSIVE)),), (notifier,)).run(
+        (ALERT,)
+    )
 
     assert notifier.sent == [QUOTE]
 
@@ -86,7 +89,10 @@ async def test_failed_source_is_logged_and_others_still_run() -> None:
     notifier = FakeNotifier()
 
     await main(
-        (FakeSource(httpx.ConnectError("down")), FakeSource((QUOTE,))),
+        (
+            FakeSource(result=httpx.ConnectError("down")),
+            FakeSource(result=(QUOTE,)),
+        ),
         (notifier,),
     ).run((ALERT,))
 
@@ -95,11 +101,28 @@ async def test_failed_source_is_logged_and_others_still_run() -> None:
 
 @pytest.mark.unit
 @run_async
+async def test_failed_source_log_names_source_route_and_error_class() -> None:
+    with patch.object(Logger, "warning") as warning:
+        await main(
+            (FakeSource(result=httpx.ReadTimeout("")), FakeSource(result=())),
+            (FakeNotifier(),),
+        ).run((ALERT,))
+
+    message = warning.call_args.args[0] % warning.call_args.args[1:]
+    assert message == (
+        "koleo failed for warszawa-centralna -> krakow-glowny: ReadTimeout"
+    )
+
+
+@pytest.mark.unit
+@run_async
 async def test_failed_flush_is_logged_and_others_still_flush() -> None:
     failing = FakeNotifier(flush_result=httpx.ConnectError("down"))
     working = FakeNotifier()
 
-    await main((FakeSource((QUOTE,)),), (failing, working)).run((ALERT,))
+    await main((FakeSource(result=(QUOTE,)),), (failing, working)).run(
+        (ALERT,)
+    )
 
     assert failing.sent == working.sent == [QUOTE]
     assert failing.flushes == working.flushes == 1
@@ -110,7 +133,7 @@ async def test_failed_flush_is_logged_and_others_still_flush() -> None:
 async def test_drops_are_flushed_after_each_check() -> None:
     notifier = FakeNotifier()
 
-    await main((FakeSource((QUOTE,)),), (notifier,)).run((ALERT,))
+    await main((FakeSource(result=(QUOTE,)),), (notifier,)).run((ALERT,))
 
     assert notifier.flushes == 1
 
@@ -118,7 +141,7 @@ async def test_drops_are_flushed_after_each_check() -> None:
 @pytest.mark.unit
 @run_async
 async def test_one_shot_run_checks_once() -> None:
-    source = FakeSource(())
+    source = FakeSource(result=())
 
     await main((source,), (FakeNotifier(),)).run((ALERT,))
 
@@ -129,7 +152,7 @@ async def test_one_shot_run_checks_once() -> None:
 @run_async
 async def test_loop_notifies_same_quote_only_once_across_checks() -> None:
     notifier = FakeNotifier()
-    source = StoppingSource((QUOTE,))
+    source = StoppingSource(result=(QUOTE,))
 
     with pytest.raises(StopLoopError):
         await Main.model_construct(
