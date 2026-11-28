@@ -128,7 +128,7 @@ async def test_one_shot_run_checks_once() -> None:
 async def test_loop_notifies_same_quote_only_once_across_checks() -> None:
     class StoppingSource(FakeSource):
         async def fetch_quotes(self, alert: PriceAlert) -> object:
-            if self.calls == 2:  # noqa: PLR2004
+            if self.calls == 2:
                 raise StopLoopError
             return await super().fetch_quotes(alert)
 
@@ -138,7 +138,7 @@ async def test_loop_notifies_same_quote_only_once_across_checks() -> None:
     with pytest.raises(StopLoopError):
         await main((source,), (notifier,), interval_seconds=0).run((ALERT,))
 
-    assert source.calls == 2  # noqa: PLR2004
+    assert source.calls == 2
     assert notifier.sent == [QUOTE]
 
 
@@ -157,7 +157,7 @@ def test_main_is_built_from_cli_args(monkeypatch: pytest.MonkeyPatch) -> None:
     main = Main()
 
     assert isinstance(main, PriceWatcher)
-    assert main.interval_seconds == 60  # noqa: PLR2004
+    assert main.interval_seconds == 60
 
 
 @pytest.mark.unit

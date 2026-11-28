@@ -72,4 +72,4 @@ class StationEnumGenerator(BaseModel):
 
 
 if __name__ == "__main__":
-    print(asyncio.run(StationEnumGenerator().run()))  # noqa: T201
+    print(asyncio.run(StationEnumGenerator().run()))  # ruff: ignore[print]

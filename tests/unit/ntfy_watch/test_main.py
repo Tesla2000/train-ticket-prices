@@ -11,6 +11,11 @@ from train_ticket_prices.ntfy_watch import (
     NtfyWatchMain,
     NtfyWatchService,
 )
+from train_ticket_prices.ntfy_watch.config_getter import (
+    GitBranchConfigGetter,
+    NtfyMessageConfigGetter,
+)
+from train_ticket_prices.ntfy_watch.config_saver import GitBranchConfigSaver
 
 
 @pytest.mark.unit
@@ -21,20 +26,46 @@ def test_entrypoint_hands_main_to_cli_app() -> None:
     cli_run.assert_called_once_with(NtfyWatchMain)
 
 
-@pytest.mark.unit
-def test_topics_are_injected_from_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.fixture
+def environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["ntfy_watch"])
-    monkeypatch.setenv("SERVICE__CONFIG__READER__TOPIC", "config")
+    monkeypatch.setenv(
+        "SERVICE__CONFIG__GETTER__GETTERS",
+        '[{"type": "ntfy_message", "reader": {"topic": "config"}},'
+        ' {"type": "git_branch"}]',
+    )
+    monkeypatch.setenv(
+        "SERVICE__CONFIG__SAVER__SAVERS", '[{"type": "git_branch"}]'
+    )
     monkeypatch.setenv("SERVICE__HISTORY__TOPIC", "trains")
     monkeypatch.setenv("SERVICE__NOTIFIER_FACTORY__NOTIFIER__TOPIC", "trains")
 
-    main = NtfyWatchMain()
 
-    assert main.service.config.reader.topic == "config"
-    assert main.service.history.topic == "trains"
-    assert main.service.notifier_factory.notifier.topic == "trains"
+@pytest.mark.unit
+@pytest.mark.usefixtures("environment")
+def test_getters_are_injected_from_environment() -> None:
+    ntfy_message, git_branch = NtfyWatchMain().service.config.getter.getters
+
+    assert isinstance(ntfy_message, NtfyMessageConfigGetter)
+    assert ntfy_message.reader.topic == "config"
+    assert isinstance(git_branch, GitBranchConfigGetter)
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("environment")
+def test_savers_are_injected_from_environment() -> None:
+    (saver,) = NtfyWatchMain().service.config.saver.savers
+
+    assert isinstance(saver, GitBranchConfigSaver)
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("environment")
+def test_topics_are_injected_from_environment() -> None:
+    service = NtfyWatchMain().service
+
+    assert service.history.topic == "trains"
+    assert service.notifier_factory.notifier.topic == "trains"
 
 
 @pytest.mark.unit

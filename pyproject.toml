@@ -69,6 +69,13 @@ line-length = 79
 [tool.ruff.lint]
 select = ["ALL"]
 ignore = ["D", "E501", "S101", "S603", "S607", "COM812", "CPY001", "EM102", "TRY003", "TRY301", "TC001", "TC002", "TC003"]
+extend-select = ["PLR0904", "PLR0913", "PLR0915"]
+preview = true
+
+[tool.ruff.lint.pylint]
+max-public-methods = 2
+max-args = 2
+max-statements = 5
 
 [tool.pytest.ini_options]
 markers = [

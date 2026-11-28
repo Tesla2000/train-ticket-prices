@@ -28,8 +28,8 @@ def test_contains_is_inclusive(*, moment: datetime, expected: bool) -> None:
 @pytest.mark.unit
 def test_naive_bounds_are_read_as_warsaw_time() -> None:
     departure = DepartureRange(
-        start=datetime(2026, 11, 23, 6, 0),  # noqa: DTZ001
-        end=datetime(2026, 11, 23, 12, 0),  # noqa: DTZ001
+        start=datetime(2026, 11, 23, 6, 0),
+        end=datetime(2026, 11, 23, 12, 0),
     )
 
     assert departure.start == datetime(2026, 11, 23, 6, 0, tzinfo=WARSAW)

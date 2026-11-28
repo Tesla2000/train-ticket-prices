@@ -18,6 +18,10 @@ from train_ticket_prices.ntfy_watch import (
     NtfyWatchConfigService,
     NtfyWatchService,
 )
+from train_ticket_prices.ntfy_watch.config_getter import (
+    ConfigGetterSequence,
+    NtfyMessageConfigGetter,
+)
 from train_ticket_prices.price_source import (
     BilkomPriceQuote,
     KoleoPriceQuote,
@@ -51,30 +55,51 @@ class Scenario(BaseModel):
     post_status: int = 200
 
 
-async def run(scenario: Scenario | None = None) -> list[httpx.Request]:
-    scenario = scenario or Scenario()
-    posted: list[httpx.Request] = []
-    events = [{"event": "message", "message": scenario.config}]
-    events += [
-        {"event": "message", "message": text} for text in scenario.history
-    ]
-    body = "\n".join(json.dumps(event) for event in events)
+class FakeNtfy(BaseModel):
+    """Serves the config read, then the history read, and records posts."""
 
+    scenario: Scenario
+    posted: list[InstanceOf[httpx.Request]] = []
     reads: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
-            posted.append(request)
-            return httpx.Response(scenario.post_status)
-        reads.append(1)
-        if len(reads) == 2:  # noqa: PLR2004
-            return httpx.Response(scenario.history_read_status, text=body)
-        return httpx.Response(scenario.read_status, text=body)
+            return self._post(request)
+        return self._read()
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    service = NtfyWatchService.model_construct(
+    def _post(self, request: httpx.Request) -> httpx.Response:
+        self.posted.append(request)
+        return httpx.Response(self.scenario.post_status)
+
+    def _read(self) -> httpx.Response:
+        self.reads.append(1)
+        status = (
+            self.scenario.history_read_status
+            if len(self.reads) == 2  # ruff: ignore[magic-value-comparison]
+            else self.scenario.read_status
+        )
+        return httpx.Response(status, text=self._body())
+
+    def _body(self) -> str:
+        messages = (self.scenario.config, *self.scenario.history)
+        return "\n".join(
+            json.dumps({"event": "message", "message": message})
+            for message in messages
+        )
+
+
+def service_for(
+    client: httpx.AsyncClient, scenario: Scenario
+) -> NtfyWatchService:
+    return NtfyWatchService.model_construct(
         config=NtfyWatchConfigService(
-            reader=NtfyTopicReader(topic="trains", client=client)
+            getter=ConfigGetterSequence(
+                getters=(
+                    NtfyMessageConfigGetter(
+                        reader=NtfyTopicReader(topic="trains", client=client)
+                    ),
+                )
+            )
         ),
         history=NtfyTopicReader(topic="trains", client=client),
         notifier_factory=NtfyNotificationFactory(
@@ -83,8 +108,13 @@ async def run(scenario: Scenario | None = None) -> list[httpx.Request]:
         sources=scenario.sources,
         window=NtfySince("12h"),
     )
-    await service.run_once()
-    return posted
+
+
+async def run(scenario: Scenario | None = None) -> list[httpx.Request]:
+    ntfy = FakeNtfy(scenario=scenario or Scenario())
+    client = httpx.AsyncClient(transport=httpx.MockTransport(ntfy.handle))
+    await service_for(client, ntfy.scenario).run_once()
+    return ntfy.posted
 
 
 def bodies(requests: list[httpx.Request]) -> list[str]:
@@ -215,6 +245,17 @@ async def test_failed_source_does_not_stop_other_sources() -> None:
 @run_async
 async def test_unreadable_topic_sends_nothing() -> None:
     assert await run(Scenario(read_status=500)) == []
+
+
+@pytest.mark.unit
+@run_async
+async def test_invalid_config_sends_nothing() -> None:
+    assert (
+        await run(
+            Scenario(config="nowhere->krakow-glowny;2026-11-23T06:00;50")
+        )
+        == []
+    )
 
 
 @pytest.mark.unit
