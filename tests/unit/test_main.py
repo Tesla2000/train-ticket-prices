@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from pydantic import BaseModel, Field
 from pydantic_settings import CliApp
 
 from tests.unit.notification.test_notification_services import QUOTE
@@ -25,6 +26,8 @@ ALERT = PriceAlert(
     threshold_pln=Decimal(50),
 )
 EXPENSIVE = QUOTE.model_copy(update={"price_pln": Decimal(90)})
+STOP_AFTER_CALLS = 2
+INTERVAL_SECONDS = 60
 
 
 class FakeSource:
@@ -41,11 +44,10 @@ class StopLoopError(Exception):
     pass
 
 
-class FakeNotifier:
-    def __init__(self, flush_result: object = None) -> None:
-        self.flush_result = flush_result
-        self.sent: list[PriceQuote] = []
-        self.flushes = 0
+class FakeNotifier(BaseModel):
+    flush_result: object = None
+    sent: list[PriceQuote] = Field(default_factory=list)
+    flushes: int = 0
 
     async def notify(self, quote: PriceQuote) -> None:
         self.sent.append(quote)
@@ -55,16 +57,17 @@ class FakeNotifier:
         return self.flush_result
 
 
+class StoppingSource(FakeSource):
+    async def fetch_quotes(self, alert: PriceAlert) -> object:
+        if self.calls == STOP_AFTER_CALLS:
+            raise StopLoopError
+        return await super().fetch_quotes(alert)
+
+
 def main(
-    sources: tuple[FakeSource, ...],
-    notifiers: tuple[FakeNotifier, ...],
-    interval_seconds: int | None = None,
+    sources: tuple[FakeSource, ...], notifiers: tuple[FakeNotifier, ...]
 ) -> Main:
-    return Main.model_construct(
-        sources=sources,
-        notifiers=notifiers,
-        interval_seconds=interval_seconds,
-    )
+    return Main.model_construct(sources=sources, notifiers=notifiers)
 
 
 @pytest.mark.unit
@@ -98,8 +101,7 @@ async def test_failed_flush_is_logged_and_others_still_flush() -> None:
 
     await main((FakeSource((QUOTE,)),), (failing, working)).run((ALERT,))
 
-    assert failing.sent == [QUOTE]
-    assert working.sent == [QUOTE]
+    assert failing.sent == working.sent == [QUOTE]
     assert failing.flushes == working.flushes == 1
 
 
@@ -126,20 +128,15 @@ async def test_one_shot_run_checks_once() -> None:
 @pytest.mark.unit
 @run_async
 async def test_loop_notifies_same_quote_only_once_across_checks() -> None:
-    class StoppingSource(FakeSource):
-        async def fetch_quotes(self, alert: PriceAlert) -> object:
-            if self.calls == 2:
-                raise StopLoopError
-            return await super().fetch_quotes(alert)
-
     notifier = FakeNotifier()
     source = StoppingSource((QUOTE,))
 
     with pytest.raises(StopLoopError):
-        await main((source,), (notifier,), interval_seconds=0).run((ALERT,))
+        await Main.model_construct(
+            sources=(source,), notifiers=(notifier,), interval_seconds=0
+        ).run((ALERT,))
 
-    assert source.calls == 2
-    assert notifier.sent == [QUOTE]
+    assert (source.calls, notifier.sent) == (STOP_AFTER_CALLS, [QUOTE])
 
 
 @pytest.mark.unit
@@ -152,12 +149,14 @@ def test_entrypoint_hands_main_to_cli_app() -> None:
 
 @pytest.mark.unit
 def test_main_is_built_from_cli_args(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "argv", ["main", "--interval-seconds", "60"])
+    monkeypatch.setattr(
+        sys, "argv", ["main", "--interval-seconds", str(INTERVAL_SECONDS)]
+    )
 
     main = Main()
 
     assert isinstance(main, PriceWatcher)
-    assert main.interval_seconds == 60
+    assert main.interval_seconds == INTERVAL_SECONDS
 
 
 @pytest.mark.unit

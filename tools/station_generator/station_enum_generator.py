@@ -40,22 +40,36 @@ class StationEnumGenerator(BaseModel):
             return await self.generate(client)
 
     async def generate(self, client: httpx.AsyncClient) -> int:
+        stations = await self._fetch_stations(client)
+        self.output.parent.mkdir(parents=True, exist_ok=True)
+        self.output.write_text(self._render_module(stations), encoding="utf-8")
+        return len(stations)
+
+    @staticmethod
+    async def _fetch_stations(client: httpx.AsyncClient) -> list[KoleoStation]:
         response = await client.get(KOLEO_STATIONS_URL, headers=KOLEO_HEADERS)
         response.raise_for_status()
-        stations = [
-            KoleoStation.model_validate(item) for item in response.json()
-        ]
+        return [KoleoStation.model_validate(item) for item in response.json()]
+
+    def _render_module(self, stations: list[KoleoStation]) -> str:
+        lines = [*HEADER, *self._render_assignments(stations)]
+        return "\n".join(lines) + "\n"
+
+    def _render_assignments(self, stations: list[KoleoStation]) -> list[str]:
         slug_counts = Counter(station.name_slug for station in stations)
+        members = self._render_members(stations)
+        return [
+            f'    {member} = "{self._value(station, slug_counts)}"'
+            for station, member in zip(stations, members, strict=True)
+        ]
+
+    def _render_members(self, stations: list[KoleoStation]) -> list[str]:
         names = [self._member_name(station) for station in stations]
         name_counts = Counter(names)
-        lines = [*HEADER]
-        for station, name in zip(stations, names, strict=True):
-            member = name if name_counts[name] == 1 else f"{name}_{station.id}"
-            value = self._value(station, slug_counts)
-            lines.append(f'    {member} = "{value}"')
-        self.output.parent.mkdir(parents=True, exist_ok=True)
-        self.output.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return len(stations)
+        return [
+            name if name_counts[name] == 1 else f"{name}_{station.id}"
+            for station, name in zip(stations, names, strict=True)
+        ]
 
     @staticmethod
     def _member_name(station: KoleoStation) -> str:

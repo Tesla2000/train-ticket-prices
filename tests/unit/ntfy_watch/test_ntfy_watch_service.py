@@ -33,6 +33,7 @@ CONFIG_LINE = (
     "warszawa-centralna->krakow-glowny;2026-11-23T06:00->2026-11-23T12:00;50"
 )
 EXPENSIVE = QUOTE.model_copy(update={"price_pln": Decimal(90)})
+HISTORY_READ_NUMBER = 2
 
 
 class FakeSource(KoleoPriceSourceService):
@@ -75,7 +76,7 @@ class FakeNtfy(BaseModel):
         self.reads.append(1)
         status = (
             self.scenario.history_read_status
-            if len(self.reads) == 2  # ruff: ignore[magic-value-comparison]
+            if len(self.reads) == HISTORY_READ_NUMBER
             else self.scenario.read_status
         )
         return httpx.Response(status, text=self._body())
