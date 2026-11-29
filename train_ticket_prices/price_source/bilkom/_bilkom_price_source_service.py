@@ -48,6 +48,7 @@ class _BilkomStation(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     id: str
+    name: str = ""
 
 
 class _BilkomStationSearch(BaseModel):
@@ -173,8 +174,10 @@ class _BilkomPriceResponse(BaseModel):
 class _BilkomRoute(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    origin: str
-    destination: str
+    origin_station: Station
+    destination_station: Station
+    origin: _BilkomStation
+    destination: _BilkomStation
 
 
 class _PricedTrip(BaseModel):
@@ -195,18 +198,13 @@ class BilkomPriceSourceService(BaseModel):
     async def fetch_quotes(
         self, alert: PriceAlert
     ) -> tuple[PriceQuote, ...] | httpx.HTTPError | ValidationError:
-        trips = await self._departing_trips(alert)
-        if not isinstance(trips, tuple):
-            return trips
-        return await self._priced_quotes(alert, trips)
-
-    async def _departing_trips(
-        self, alert: PriceAlert
-    ) -> tuple[_BilkomTrip, ...] | httpx.HTTPError | ValidationError:
         route = await self._route(alert)
         if not isinstance(route, _BilkomRoute):
             return route
-        return await self._trips_from(alert, route)
+        trips = await self._trips_from(alert, route)
+        if not isinstance(trips, tuple):
+            return trips
+        return await self._priced_quotes(route, trips)
 
     async def _trips_from(
         self, alert: PriceAlert, route: _BilkomRoute
@@ -223,28 +221,33 @@ class BilkomPriceSourceService(BaseModel):
     async def _route(
         self, alert: PriceAlert
     ) -> _BilkomRoute | httpx.HTTPError | ValidationError:
-        origin = await self._station_hafas_id(alert.origin)
-        if not isinstance(origin, str):
+        origin = await self._find_station(alert.origin)
+        if not isinstance(origin, _BilkomStation):
             return origin
         return await self._route_from(alert, origin)
 
     async def _route_from(
-        self, alert: PriceAlert, origin: str
+        self, alert: PriceAlert, origin: _BilkomStation
     ) -> _BilkomRoute | httpx.HTTPError | ValidationError:
-        destination = await self._station_hafas_id(alert.destination)
-        if not isinstance(destination, str):
+        destination = await self._find_station(alert.destination)
+        if not isinstance(destination, _BilkomStation):
             return destination
-        return _BilkomRoute(origin=origin, destination=destination)
+        return _BilkomRoute(
+            origin_station=alert.origin,
+            destination_station=alert.destination,
+            origin=origin,
+            destination=destination,
+        )
 
     async def _priced_quotes(
-        self, alert: PriceAlert, trips: tuple[_BilkomTrip, ...]
+        self, route: _BilkomRoute, trips: tuple[_BilkomTrip, ...]
     ) -> tuple[PriceQuote, ...]:
         batches = self._batches(trips)
         responses = tuple(
             await asyncio.gather(*(self._prices(batch) for batch in batches))
         )
         priced = self._priced_trips(batches, responses)
-        return tuple(self._quote(alert, item) for item in priced)
+        return tuple(self._quote(route, item) for item in priced)
 
     @staticmethod
     def _batches(
@@ -274,13 +277,13 @@ class BilkomPriceSourceService(BaseModel):
             if not price.error_messages and price.total_price > 0
         )
 
-    async def _station_hafas_id(
+    async def _find_station(
         self, station: Station
-    ) -> str | httpx.HTTPError | ValidationError:
+    ) -> _BilkomStation | httpx.HTTPError | ValidationError:
         found = await self._search_stations(station)
         if not isinstance(found, _BilkomStationSearch):
             return found
-        return found.stations[0].id if found.stations else ""
+        return found.stations[0] if found.stations else _BilkomStation(id="")
 
     async def _search_stations(
         self, station: Station
@@ -302,8 +305,8 @@ class BilkomPriceSourceService(BaseModel):
             response = await self.client.get(
                 f"{BASE_URL}/podroz",
                 params={
-                    "poczatkowa": route.origin,
-                    "docelowa": route.destination,
+                    "poczatkowa": route.origin.id,
+                    "docelowa": route.destination.id,
                     "data": alert.departure.start.strftime(
                         DEPARTURE_QUERY_FORMAT
                     ),
@@ -378,14 +381,18 @@ class BilkomPriceSourceService(BaseModel):
         )
 
     @staticmethod
-    def _quote(alert: PriceAlert, priced: _PricedTrip) -> BilkomPriceQuote:
+    def _quote(route: _BilkomRoute, priced: _PricedTrip) -> BilkomPriceQuote:
         first = priced.trip.offered_trains[0]
         return BilkomPriceQuote(
-            origin=alert.origin,
-            destination=alert.destination,
+            origin=route.origin_station,
+            destination=route.destination_station,
             departure=first.departure,
             train_label=first.train_number,
             price_pln=Decimal(priced.price.total_price) / 100,
+            origin_name=route.origin.name,
+            destination_name=route.destination.name,
+            origin_id=route.origin.id,
+            destination_id=route.destination.id,
         )
 
     @staticmethod
