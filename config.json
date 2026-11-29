@@ -1,0 +1,1 @@
+{"alerts":[{"origin":"warszawa-centralna","destination":"krakow-glowny","departure":{"start":"2026-12-19T06:00:00+01:00","end":"2026-12-19T12:00:00+01:00"},"threshold_pln":"40"},{"origin":"warszawa-centralna","destination":"krakow-glowny","departure":{"start":"2026-12-21T06:00:00+01:00","end":"2026-12-21T12:00:00+01:00"},"threshold_pln":"40"}]}
