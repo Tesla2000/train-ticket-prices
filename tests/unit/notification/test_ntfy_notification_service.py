@@ -66,8 +66,48 @@ def test_koleo_link_points_to_koleo_route_page() -> None:
 @pytest.mark.unit
 def test_bilkom_link_prefills_stations_and_departure() -> None:
     assert BILKOM_QUOTE.link() == (
-        "https://bilkom.pl/podroz?poczatkowa=Warszawa+Centralna"
-        "&docelowa=Krakow+Glowny&data=231120260604"
+        "https://bilkom.pl/podroz?basketKey=&carrierKeys=&trainGroupKeys="
+        "&returnForOrderKey=&fromStation=Warszawa+Centralna"
+        "&toStation=Krakow+Glowny&poczatkowa=Warszawa+Centralna"
+        "&docelowa=Krakow+Glowny"
+        "&middleStation1=&posrednia1=&posrednia1czas="
+        "&middleStation2=&posrednia2=&posrednia2czas="
+        "&data=231120260604&date=23%2F11%2F2026&time=06%3A04"
+        "&minChangeTime=&przyjazd=false&_csrf="
+    )
+
+
+@pytest.mark.unit
+def test_bilkom_link_matches_site_format_with_resolved_stations() -> None:
+    quote = BILKOM_QUOTE.model_copy(
+        update={
+            "departure": BILKOM_QUOTE.departure.replace(
+                month=12, day=19, hour=6, minute=32
+            ),
+            "origin_name": "Warszawa Centralna",
+            "destination_name": "Kraków Główny",
+            "origin_id": (
+                "A=1@O=Warszawa Centralna@X=21003333@Y=52228888@U=55"
+                "@L=5100065@B=1@p=1795781427@"
+            ),
+            "destination_id": (
+                "A=1@O=Kraków Główny@X=19947423@Y=50067192@U=55"
+                "@L=5100028@B=1@p=1795781427@"
+            ),
+        }
+    )
+    assert quote.link() == (
+        "https://bilkom.pl/podroz?basketKey=&carrierKeys=&trainGroupKeys="
+        "&returnForOrderKey=&fromStation=Warszawa+Centralna"
+        "&toStation=Krak%C3%B3w+G%C5%82%C3%B3wny"
+        "&poczatkowa=A%3D1%40O%3DWarszawa+Centralna%40X%3D21003333"
+        "%40Y%3D52228888%40U%3D55%40L%3D5100065%40B%3D1%40p%3D1795781427%40"
+        "&docelowa=A%3D1%40O%3DKrak%C3%B3w+G%C5%82%C3%B3wny%40X%3D19947423"
+        "%40Y%3D50067192%40U%3D55%40L%3D5100028%40B%3D1%40p%3D1795781427%40"
+        "&middleStation1=&posrednia1=&posrednia1czas="
+        "&middleStation2=&posrednia2=&posrednia2czas="
+        "&data=191220260632&date=19%2F12%2F2026&time=06%3A32"
+        "&minChangeTime=&przyjazd=false&_csrf="
     )
 
 
