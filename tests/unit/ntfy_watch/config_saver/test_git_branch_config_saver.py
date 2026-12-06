@@ -80,16 +80,27 @@ async def test_unreachable_remote_is_returned_as_value() -> None:
     assert isinstance(await saver.save_config(CONFIG), GitCommandError)
 
 
+RESET_DONE = ("", "blob\n", "tree\n", "commit\n", "")
+FAILING_WRITES = {
+    "list-entries": (FAILED,),
+    "hash-object": ("", FAILED),
+    "mktree": ("", "blob\n", FAILED),
+    "commit-tree": ("", "blob\n", "tree\n", FAILED),
+    "push": ("", "blob\n", "tree\n", "commit\n", FAILED),
+}
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "results",
     [
-        pytest.param(("", FAILED), id="list-entries"),
-        pytest.param(("", "", FAILED), id="hash-object"),
-        pytest.param(("", "", "blob\n", FAILED), id="mktree"),
-        pytest.param(("", "", "blob\n", "tree\n", FAILED), id="commit-tree"),
-        pytest.param(
-            ("", "", "blob\n", "tree\n", "commit\n", FAILED), id="push"
+        *(
+            pytest.param(("", *tail), id=f"reset-{name}")
+            for name, tail in FAILING_WRITES.items()
+        ),
+        *(
+            pytest.param(("", *RESET_DONE, *tail), id=f"config-{name}")
+            for name, tail in FAILING_WRITES.items()
         ),
     ],
 )
@@ -106,3 +117,30 @@ def test_git_failure_is_returned_as_value(
         result = asyncio.run(GitBranchConfigSaver().save_config(CONFIG))
 
     assert result is FAILED
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("git_clone")
+@run_async
+async def test_different_config_marks_no_match_as_not_notified() -> None:
+    saver = GitBranchConfigSaver()
+    await saver.save_config(CONFIG)
+    await saver.no_match_store.save_notified(notified=True)
+
+    await saver.save_config(OTHER_CONFIG)
+
+    assert await saver.no_match_store.load_notified() is False
+    assert await GitBranchConfigGetter().get_config() == OTHER_CONFIG
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("git_clone")
+@run_async
+async def test_same_config_keeps_no_match_notified() -> None:
+    saver = GitBranchConfigSaver()
+    await saver.save_config(CONFIG)
+    await saver.no_match_store.save_notified(notified=True)
+
+    await saver.save_config(CONFIG)
+
+    assert await saver.no_match_store.load_notified() is True

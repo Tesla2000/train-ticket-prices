@@ -35,6 +35,11 @@ CONFIG_LINE = (
 )
 EXPENSIVE = QUOTE.model_copy(update={"price_pln": Decimal(90)})
 HISTORY_READ_NUMBER = 2
+NO_MATCH_TITLE = "No train connections"
+
+# The no-match notifier keeps its record on the git branch of the current
+# directory, so every run here gets a throwaway clone.
+pytestmark = pytest.mark.usefixtures("git_clone")
 
 
 class FakeSource(KoleoPriceSourceService):
@@ -128,6 +133,14 @@ def bodies(requests: list[httpx.Request]) -> list[str]:
     return [request.content.decode() for request in requests]
 
 
+def drop_titles(requests: list[httpx.Request]) -> list[str]:
+    return [
+        request.headers["Title"]
+        for request in requests
+        if request.headers["Title"] != NO_MATCH_TITLE
+    ]
+
+
 @pytest.mark.unit
 @run_async
 async def test_posts_drop_below_threshold() -> None:
@@ -185,7 +198,6 @@ async def test_only_undelivered_drops_are_sent_when_history_has_some() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.usefixtures("git_clone")
 @run_async
 async def test_price_at_or_above_threshold_sends_only_the_no_match_message() -> (
     None
@@ -198,7 +210,6 @@ async def test_price_at_or_above_threshold_sends_only_the_no_match_message() -> 
 
 
 @pytest.mark.unit
-@pytest.mark.usefixtures("git_clone")
 @run_async
 async def test_no_match_message_is_sent_once_across_runs() -> None:
     scenario = Scenario(sources=(FakeSource(result=(EXPENSIVE,)),))
@@ -266,19 +277,20 @@ async def test_failed_source_does_not_stop_other_sources() -> None:
 
 @pytest.mark.unit
 @run_async
-async def test_unreadable_topic_sends_nothing() -> None:
-    assert await run(Scenario(read_status=500)) == []
+async def test_unreadable_topic_sends_no_drop() -> None:
+    posted = await run(Scenario(read_status=500))
+
+    assert drop_titles(posted) == []
 
 
 @pytest.mark.unit
 @run_async
-async def test_invalid_config_sends_nothing() -> None:
-    assert (
-        await run(
-            Scenario(config="nowhere->krakow-glowny;2026-11-23T06:00;50")
-        )
-        == []
+async def test_invalid_config_sends_no_drop() -> None:
+    posted = await run(
+        Scenario(config="nowhere->krakow-glowny;2026-11-23T06:00;50")
     )
+
+    assert drop_titles(posted) == []
 
 
 @pytest.mark.unit

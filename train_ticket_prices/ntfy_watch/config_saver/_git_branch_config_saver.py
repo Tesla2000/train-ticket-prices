@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from train_ticket_prices.git_state import (
     GitBranchStateService,
     GitCommandError,
+    NoMatchStore,
 )
 from train_ticket_prices.models import PriceWatchConfig
 from train_ticket_prices.ntfy_watch.config_getter import GitBranchConfigGetter
@@ -16,7 +17,9 @@ class GitBranchConfigSaver(BaseModel):
 
     A different config force-pushes a new commit with no parent, so the
     branch never grows. The same config pushes nothing. The branch is the
-    one stored_config reads, and its other files are kept.
+    one stored_config reads, and its other files are kept. A different config
+    also marks no-match as not notified, so the new config gets its own
+    message.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -34,6 +37,10 @@ class GitBranchConfigSaver(BaseModel):
         )
     )
 
+    no_match_store: NoMatchStore = Field(
+        default_factory=lambda data: NoMatchStore(state=data["state"])
+    )
+
     async def save_config(
         self, config: PriceWatchConfig
     ) -> GitCommandError | OSError | None:
@@ -42,6 +49,9 @@ class GitBranchConfigSaver(BaseModel):
             return stored
         if stored == config:
             return None
+        reset = await self.no_match_store.save_notified(notified=False)
+        if reset is not None:
+            return reset
         return await self.state.write_file(
             self.stored_config.file_name, config.model_dump_json()
         )
