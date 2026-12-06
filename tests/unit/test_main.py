@@ -21,8 +21,8 @@ ALERT = PriceAlert(
     origin=Station.WARSZAWA_CENTRALNA,
     destination=Station.KRAKOW_GLOWNY,
     departure=DepartureRange(
-        start=datetime(2026, 11, 23, 6, 0, tzinfo=WARSAW),
-        end=datetime(2026, 11, 23, 12, 0, tzinfo=WARSAW),
+        start=datetime(2099, 11, 23, 6, 0, tzinfo=WARSAW),
+        end=datetime(2099, 11, 23, 12, 0, tzinfo=WARSAW),
     ),
     threshold_pln=Decimal(50),
 )
@@ -136,6 +136,24 @@ async def test_drops_are_flushed_after_each_check() -> None:
     await main((FakeSource(result=(QUOTE,)),), (notifier,)).run((ALERT,))
 
     assert notifier.flushes == 1
+
+
+@pytest.mark.unit
+@run_async
+async def test_past_alert_is_not_checked() -> None:
+    source = FakeSource(result=(QUOTE,))
+    past = ALERT.model_copy(
+        update={
+            "departure": DepartureRange(
+                start=datetime(2020, 11, 23, 6, 0, tzinfo=WARSAW),
+                end=datetime(2020, 11, 23, 12, 0, tzinfo=WARSAW),
+            )
+        }
+    )
+
+    await main((source,), (FakeNotifier(),)).run((past,))
+
+    assert source.calls == 0
 
 
 @pytest.mark.unit

@@ -30,7 +30,7 @@ from train_ticket_prices.price_source import (
 )
 
 CONFIG_LINE = (
-    "warszawa-centralna->krakow-glowny;2026-11-23T06:00->2026-11-23T12:00;50"
+    "warszawa-centralna->krakow-glowny;2099-11-23T06:00->2099-11-23T12:00;50"
 )
 EXPENSIVE = QUOTE.model_copy(update={"price_pln": Decimal(90)})
 HISTORY_READ_NUMBER = 2
