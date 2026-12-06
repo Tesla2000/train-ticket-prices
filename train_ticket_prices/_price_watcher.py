@@ -5,6 +5,10 @@ from logging import Logger, getLogger
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, InstanceOf, PrivateAttr
 
+from train_ticket_prices.alert_filter import (
+    AlertFilterService,
+    FutureAlertTrimmer,
+)
 from train_ticket_prices.models import PriceAlert
 from train_ticket_prices.notification import (
     AnyNotificationService,
@@ -32,6 +36,9 @@ class PriceWatcher(BaseModel):
     notifiers: tuple[AnyNotificationService, ...] = Field(
         default_factory=lambda: (ConsoleNotificationService(),)
     )
+    alert_filter: AlertFilterService = Field(
+        default_factory=FutureAlertTrimmer
+    )
     interval_seconds: int | None = None
     logger: InstanceOf[Logger] = Field(
         exclude=True, default_factory=lambda: getLogger(__name__)
@@ -46,7 +53,7 @@ class PriceWatcher(BaseModel):
             await self._check_once(alerts)
 
     async def _check_once(self, alerts: tuple[PriceAlert, ...]) -> None:
-        await self._notify_new_drops(alerts)
+        await self._notify_new_drops(self.alert_filter.filter_alerts(alerts))
         await self._flush()
 
     async def _notify_new_drops(self, alerts: tuple[PriceAlert, ...]) -> None:

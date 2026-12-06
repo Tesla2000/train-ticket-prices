@@ -10,7 +10,7 @@ from train_ticket_prices.models import (
 from train_ticket_prices.stations import Station
 
 CONFIG_TEXT = (
-    "wroclaw-glowny->lodz-kaliska;2026-11-23T06:00->2026-11-23T12:00;30"
+    "wroclaw-glowny->lodz-kaliska;2099-11-23T06:00->2099-11-23T12:00;30"
 )
 CONFIG = PriceWatchConfig(
     alerts=(
@@ -18,8 +18,8 @@ CONFIG = PriceWatchConfig(
             origin=Station.WROCLAW_GLOWNY,
             destination=Station.LODZ_KALISKA,
             departure=DepartureRange(
-                start=datetime(2026, 11, 23, 6, 0, tzinfo=WARSAW),
-                end=datetime(2026, 11, 23, 12, 0, tzinfo=WARSAW),
+                start=datetime(2099, 11, 23, 6, 0, tzinfo=WARSAW),
+                end=datetime(2099, 11, 23, 12, 0, tzinfo=WARSAW),
             ),
             threshold_pln=Decimal(30),
         ),
