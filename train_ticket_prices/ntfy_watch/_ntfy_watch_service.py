@@ -4,6 +4,9 @@ from pydantic import BaseModel, ConfigDict, Field, InstanceOf
 
 from train_ticket_prices._price_watcher import PriceWatcher
 from train_ticket_prices.notification.ntfy import NtfyNotificationFactory
+from train_ticket_prices.ntfy_watch._ntfy_config_notice_service import (
+    NtfyConfigNoticeService,
+)
 from train_ticket_prices.ntfy_watch._ntfy_topic_reader import (
     NtfySince,
     NtfyTopicReader,
@@ -33,6 +36,7 @@ class NtfyWatchService(BaseModel):
         )
     )
     window: NtfySince = NtfySince("12h")
+    notice: NtfyConfigNoticeService | None = None
     logger: InstanceOf[Logger] = Field(
         exclude=True, default_factory=lambda: getLogger(__name__)
     )
@@ -46,6 +50,8 @@ class NtfyWatchService(BaseModel):
                 sent_messages,
             )
             return
+        if self.notice is not None:
+            await self.notice.notify(sent_messages)
         await PriceWatcher(
             sources=self.sources,
             notifiers=(self.notifier_factory.create(sent_messages),),

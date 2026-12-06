@@ -13,6 +13,7 @@ from train_ticket_prices.notification.ntfy import (
     NtfyNotificationService,
 )
 from train_ticket_prices.ntfy_watch import (
+    NtfyConfigNoticeService,
     NtfySince,
     NtfyTopicReader,
     NtfyWatchConfigService,
@@ -32,6 +33,7 @@ from train_ticket_prices.price_source import (
 CONFIG_LINE = (
     "warszawa-centralna->krakow-glowny;2099-11-23T06:00->2099-11-23T12:00;50"
 )
+INVALID_LINE = "nowhere->krakow-glowny;2026-11-23T06:00;50"
 EXPENSIVE = QUOTE.model_copy(update={"price_pln": Decimal(90)})
 HISTORY_READ_NUMBER = 2
 
@@ -54,6 +56,7 @@ class Scenario(BaseModel):
     read_status: int = 200
     history_read_status: int = 200
     post_status: int = 200
+    with_notice: bool = False
 
 
 class FakeNtfy(BaseModel):
@@ -108,6 +111,16 @@ def service_for(
         ),
         sources=scenario.sources,
         window=NtfySince("12h"),
+        notice=(
+            NtfyConfigNoticeService(
+                reader=NtfyTopicReader(topic="trains", client=client),
+                notifier=NtfyNotificationService(
+                    topic="trains", client=client
+                ),
+            )
+            if scenario.with_notice
+            else None
+        ),
     )
 
 
@@ -257,6 +270,15 @@ async def test_invalid_config_sends_nothing() -> None:
         )
         == []
     )
+
+
+@pytest.mark.unit
+@run_async
+async def test_invalid_config_sends_notice_only_when_configured() -> None:
+    posted = await run(Scenario(config=INVALID_LINE, with_notice=True))
+
+    assert len(posted) == 1
+    assert INVALID_LINE in bodies(posted)[0]
 
 
 @pytest.mark.unit

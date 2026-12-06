@@ -1,6 +1,9 @@
 from train_ticket_prices.ntfy_watch._main import (
     NtfyWatchMain as NtfyWatchMain,
 )
+from train_ticket_prices.ntfy_watch._ntfy_config_notice_service import (
+    NtfyConfigNoticeService as NtfyConfigNoticeService,
+)
 from train_ticket_prices.ntfy_watch._ntfy_topic_reader import (
     NtfySince as NtfySince,
 )
@@ -15,6 +18,7 @@ from train_ticket_prices.ntfy_watch._ntfy_watch_service import (
 )
 
 __all__ = [
+    "NtfyConfigNoticeService",
     "NtfySince",
     "NtfyTopicReader",
     "NtfyWatchConfigService",

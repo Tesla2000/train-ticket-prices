@@ -10,6 +10,7 @@ are required; the program fails at startup if any is missing:
 | Variable | Purpose |
 | --- | --- |
 | `SERVICE__CONFIG__GETTER__GETTERS` | JSON list of config getters, asked in order (see below). The config is alert lines, each `origin->destination;start->end;threshold`, for example `warszawa-centralna->krakow-glowny;2026-11-23T06:00->2026-11-23T12:00;50`. |
+| `SERVICE__NOTICE` | Optional. JSON with `reader` (the config topic) and `notifier` (where notices are posted, with `topic`). Without it no notice is sent. |
 | `SERVICE__HISTORY__TOPIC` | Ntfy topic whose recent messages list drops already sent. Read in a 12-hour window. |
 | `SERVICE__NOTIFIER_FACTORY__NOTIFIER__TOPIC` | Ntfy topic that new drops are posted to. |
 
@@ -50,8 +51,12 @@ wroclaw-glowny->poznan-glowny;2026-12-23;35
 
 Alerts can also be separated by spaces, which is what the ntfy app sends when you type newlines. Words without `;` are
 skipped. The newest message containing `;` replaces the whole config, so send every alert you still want each time. A
-message with an invalid alert is ignored and the previous config stays in use. To stop watching, send a single alert
-dated in the past.
+message with an invalid alert is not used and the previous config stays in use. The watch then posts a notice to the
+notifier topic, once per invalid message, with the message, the error and the format to send. To stop watching, send a
+single alert dated in the past. Notices start with `Price watch notice:` and are never read as config. A notice is only
+posted when `SERVICE__NOTICE` is set, and it is skipped when the notifier topic already holds it. Keep the config and
+notifier topics the same, as the workflow does, or the notice repeats on every run for as long as the bad message stays
+in ntfy.
 
 From a shell:
 
