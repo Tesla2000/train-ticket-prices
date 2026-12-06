@@ -60,29 +60,28 @@ class _NtfyEventLine(RootModel[_NtfyEvent]):
 
 
 class NtfyTopicReader(BaseModel):
+    """Reads the messages of a ntfy topic that came within the window."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     server_url: str = "https://ntfy.sh"
     topic: str
+    window: NtfySince = NtfySince("12h")
     client: InstanceOf[httpx.AsyncClient] = Field(
         exclude=True, default_factory=httpx.AsyncClient
     )
 
-    async def read_messages(
-        self, since: NtfySince
-    ) -> tuple[str, ...] | Exception:
-        response = await self._fetch(since)
+    async def read_messages(self) -> tuple[str, ...] | Exception:
+        response = await self._fetch()
         if isinstance(response, httpx.HTTPError):
             return response
         return self._messages(response.text)
 
-    async def _fetch(
-        self, since: NtfySince
-    ) -> httpx.Response | httpx.HTTPError:
+    async def _fetch(self) -> httpx.Response | httpx.HTTPError:
         try:
             response = await self.client.get(
                 f"{self.server_url}/{self.topic}/json",
-                params={"poll": "1", "since": since.root},
+                params={"poll": "1", "since": self.window.root},
             )
             return response.raise_for_status()
         except httpx.HTTPError as error:

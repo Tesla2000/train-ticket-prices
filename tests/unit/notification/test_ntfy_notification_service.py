@@ -1,18 +1,19 @@
+import json
 from datetime import timedelta
 from decimal import Decimal
 
 import httpx
 import pytest
+from pydantic import BaseModel, Field, InstanceOf
 
 from tests.unit.notification.test_notification_services import (
     QUOTE,
-    key,
     message,
 )
 from tests.unit.price_source.fixtures import run_async
 from train_ticket_prices.notification.ntfy import (
-    NtfyNotificationFactory,
     NtfyNotificationService,
+    NtfyTopicReader,
 )
 from train_ticket_prices.price_source import BilkomPriceQuote, PriceSourceType
 
@@ -32,28 +33,43 @@ SPLIT_DROPS = tuple(
 )
 
 
-def notifier(
-    status: int = 200, posted: list[httpx.Request] | None = None
-) -> NtfyNotificationService:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if posted is not None:
-            posted.append(request)
-        return httpx.Response(status)
+class FakeNtfy(BaseModel):
+    """Serves the history and records what is posted."""
 
+    status: int = 200
+    history: tuple[str, ...] = ()
+    history_status: int = 200
+    posted: list[InstanceOf[httpx.Request]] = Field(default_factory=list)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            text = "\n".join(
+                json.dumps({"event": "message", "message": sent})
+                for sent in self.history
+            )
+            return httpx.Response(self.history_status, text=text)
+        self.posted.append(request)
+        return httpx.Response(self.status)
+
+
+def notifier(ntfy: FakeNtfy | None = None) -> NtfyNotificationService:
+    handler = (ntfy or FakeNtfy()).handle
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return NtfyNotificationService(
         topic="trains",
-        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        client=client,
+        history=NtfyTopicReader(topic="trains", client=client),
     )
 
 
 async def post_drops(
     drops: tuple[object, ...], status: int = 200
 ) -> tuple[list[httpx.Request], httpx.HTTPError | None]:
-    posted: list[httpx.Request] = []
-    drop_notifier = notifier(status=status, posted=posted)
+    ntfy = FakeNtfy(status=status)
+    drop_notifier = notifier(ntfy)
     for drop in drops:
         await drop_notifier.notify(drop)
-    return posted, await drop_notifier.flush()
+    return ntfy.posted, await drop_notifier.flush()
 
 
 @pytest.mark.unit
@@ -114,12 +130,12 @@ def test_bilkom_link_matches_site_format_with_resolved_stations() -> None:
 @pytest.mark.unit
 @run_async
 async def test_notify_sends_nothing_until_flush() -> None:
-    posted: list[httpx.Request] = []
-    drop_notifier = notifier(posted=posted)
+    ntfy = FakeNtfy()
+    drop_notifier = notifier(ntfy)
 
     await drop_notifier.notify(BILKOM_QUOTE)
 
-    assert posted == []
+    assert ntfy.posted == []
 
 
 @pytest.mark.unit
@@ -173,14 +189,16 @@ async def test_flush_returns_http_error_as_value() -> None:
 @pytest.mark.unit
 @run_async
 async def test_notify_skips_drop_already_in_sent_history() -> None:
-    posted: list[httpx.Request] = []
-    drop_notifier = notifier(posted=posted).model_copy(
-        update={"sent": frozenset({key(message(QUOTE))})}
-    )
+    ntfy = FakeNtfy(history=(message(QUOTE),))
+    drop_notifier = notifier(ntfy)
 
     await drop_notifier.notify(QUOTE)
 
-    assert (drop_notifier.pending, await drop_notifier.flush(), posted) == (
+    assert (
+        drop_notifier.pending,
+        await drop_notifier.flush(),
+        ntfy.posted,
+    ) == (
         [],
         None,
         [],
@@ -203,12 +221,32 @@ async def test_notify_skips_train_already_queued_from_another_source() -> None:
 
 
 @pytest.mark.unit
-def test_history_skips_every_line_of_combined_messages() -> None:
+@run_async
+async def test_history_skips_every_line_of_combined_messages() -> None:
     combined = f"{message(QUOTE)}\n{message(LATER_QUOTE)}"
+    drop_notifier = notifier(FakeNtfy(history=(combined,)))
 
-    drop_notifier = NtfyNotificationFactory(notifier=notifier()).create(
-        (combined,)
+    await drop_notifier.notify(QUOTE)
+    await drop_notifier.notify(LATER_QUOTE)
+
+    assert drop_notifier.pending == []
+
+
+@pytest.mark.unit
+@run_async
+async def test_unreadable_history_skips_every_drop() -> None:
+    ntfy = FakeNtfy(history_status=500)
+    drop_notifier = notifier(ntfy)
+
+    await drop_notifier.notify(QUOTE)
+    await drop_notifier.notify(LATER_QUOTE)
+
+    assert (
+        drop_notifier.pending,
+        await drop_notifier.flush(),
+        ntfy.posted,
+    ) == (
+        [],
+        None,
+        [],
     )
-
-    assert key(message(QUOTE)) in drop_notifier.sent
-    assert key(message(LATER_QUOTE)) in drop_notifier.sent

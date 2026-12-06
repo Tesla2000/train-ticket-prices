@@ -6,8 +6,11 @@ import pytest
 from pydantic_settings import CliApp
 
 from tests.unit.price_source.fixtures import run_async
+from train_ticket_prices.notification.ntfy import (
+    NtfyNoMatchNotificationService,
+    NtfyNotificationService,
+)
 from train_ticket_prices.ntfy_watch import (
-    NtfySince,
     NtfyWatchMain,
     NtfyWatchService,
 )
@@ -37,8 +40,11 @@ def environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(
         "SERVICE__CONFIG__SAVER__SAVERS", '[{"type": "git_branch"}]'
     )
-    monkeypatch.setenv("SERVICE__HISTORY__TOPIC", "trains")
-    monkeypatch.setenv("SERVICE__NOTIFIER_FACTORY__NOTIFIER__TOPIC", "trains")
+    monkeypatch.setenv(
+        "SERVICE__WATCHER__NOTIFIERS",
+        '[{"type": "ntfy", "topic": "trains", "history": {"topic": "trains"}},'
+        ' {"type": "ntfy_no_match", "topic": "trains"}]',
+    )
 
 
 @pytest.mark.unit
@@ -62,23 +68,20 @@ def test_savers_are_injected_from_environment() -> None:
 @pytest.mark.unit
 @pytest.mark.usefixtures("environment")
 def test_topics_are_injected_from_environment() -> None:
-    service = NtfyWatchMain().service
+    drops, no_match = NtfyWatchMain().service.watcher.notifiers
 
-    assert service.history.topic == "trains"
-    assert service.notifier_factory.notifier.topic == "trains"
+    assert isinstance(drops, NtfyNotificationService)
+    assert drops.topic == "trains"
+    assert drops.history.topic == "trains"
+    assert isinstance(no_match, NtfyNoMatchNotificationService)
+    assert no_match.topic == "trains"
 
 
 @pytest.mark.unit
 @run_async
 async def test_cli_runs_one_check() -> None:
     run_once = AsyncMock()
-    service = NtfyWatchService.model_construct(
-        config=None,
-        history=None,
-        notifier_factory=None,
-        sources=(),
-        window=NtfySince("12h"),
-    )
+    service = NtfyWatchService.model_construct(config=None, watcher=None)
 
     with patch.object(NtfyWatchService, "run_once", run_once):
         await NtfyWatchMain.model_construct(service=service).cli_cmd()

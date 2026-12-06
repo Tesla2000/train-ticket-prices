@@ -28,6 +28,8 @@ jobs:
             [{"type": "ntfy_message", "reader": {"topic": "${{ secrets.NTFY_TOPIC }}"}},
             {"type": "git_branch"}]
           SERVICE__CONFIG__SAVER__SAVERS: '[{"type": "git_branch"}]'
-          SERVICE__HISTORY__TOPIC: ${{ secrets.NTFY_TOPIC }}
-          SERVICE__NOTIFIER_FACTORY__NOTIFIER__TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SERVICE__WATCHER__NOTIFIERS: >-
+            [{"type": "ntfy", "topic": "${{ secrets.NTFY_TOPIC }}",
+            "history": {"topic": "${{ secrets.NTFY_TOPIC }}"}},
+            {"type": "ntfy_no_match", "topic": "${{ secrets.NTFY_TOPIC }}"}]
         run: uv run python -m train_ticket_prices.ntfy_watch

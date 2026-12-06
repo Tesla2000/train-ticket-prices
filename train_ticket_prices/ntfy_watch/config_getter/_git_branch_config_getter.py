@@ -2,11 +2,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from train_ticket_prices.models import PriceWatchConfig
-from train_ticket_prices.ntfy_watch.config_getter._git_command_service import (
+from train_ticket_prices.git_state._git_command_service import (
     GitCommandError,
     GitCommandService,
 )
+from train_ticket_prices.models import PriceWatchConfig
 from train_ticket_prices.ntfy_watch.config_getter.types import (
     ConfigGetterType,
 )
