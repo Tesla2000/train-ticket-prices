@@ -3,10 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from train_ticket_prices.models import PriceWatchConfig
-from train_ticket_prices.ntfy_watch._ntfy_topic_reader import (
-    NtfySince,
-    NtfyTopicReader,
-)
+from train_ticket_prices.notification.ntfy import NtfyTopicReader
 from train_ticket_prices.ntfy_watch.config_getter._ntfy_config_parser import (
     NtfyConfigParser,
 )
@@ -16,7 +13,7 @@ from train_ticket_prices.ntfy_watch.config_getter.types import (
 
 
 class NtfyMessageConfigGetter(BaseModel):
-    """Gets the newest ntfy message containing ";" (ntfy keeps 12 hours)."""
+    """Gets the newest ntfy message containing ";" within the reader window."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -27,7 +24,7 @@ class NtfyMessageConfigGetter(BaseModel):
     parser: NtfyConfigParser = Field(default_factory=NtfyConfigParser)
 
     async def get_config(self) -> PriceWatchConfig | Exception | None:
-        messages = await self.reader.read_messages(NtfySince("all"))
+        messages = await self.reader.read_messages()
         if isinstance(messages, Exception):
             return messages
         configs = tuple(message for message in messages if ";" in message)

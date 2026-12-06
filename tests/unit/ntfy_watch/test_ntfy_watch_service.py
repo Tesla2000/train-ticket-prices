@@ -7,14 +7,15 @@ from pydantic import BaseModel, ConfigDict, InstanceOf
 
 from tests.unit.notification.test_notification_services import QUOTE, message
 from tests.unit.price_source.fixtures import run_async
+from train_ticket_prices import PriceWatcher
+from train_ticket_prices.git_state import NoMatchStore
 from train_ticket_prices.models import PriceAlert
 from train_ticket_prices.notification.ntfy import (
-    NtfyNotificationFactory,
+    NtfyNoMatchNotificationService,
     NtfyNotificationService,
+    NtfyTopicReader,
 )
 from train_ticket_prices.ntfy_watch import (
-    NtfySince,
-    NtfyTopicReader,
     NtfyWatchConfigService,
     NtfyWatchService,
 )
@@ -92,7 +93,7 @@ class FakeNtfy(BaseModel):
 def service_for(
     client: httpx.AsyncClient, scenario: Scenario
 ) -> NtfyWatchService:
-    return NtfyWatchService.model_construct(
+    return NtfyWatchService(
         config=NtfyWatchConfigService(
             getter=ConfigGetterSequence(
                 getters=(
@@ -102,12 +103,17 @@ def service_for(
                 )
             )
         ),
-        history=NtfyTopicReader(topic="trains", client=client),
-        notifier_factory=NtfyNotificationFactory(
-            notifier=NtfyNotificationService(topic="trains", client=client)
+        watcher=PriceWatcher(
+            sources=scenario.sources,
+            notifiers=(
+                NtfyNotificationService(
+                    topic="trains",
+                    client=client,
+                    history=NtfyTopicReader(topic="trains", client=client),
+                ),
+                NtfyNoMatchNotificationService(topic="trains", client=client),
+            ),
         ),
-        sources=scenario.sources,
-        window=NtfySince("12h"),
     )
 
 
@@ -179,11 +185,27 @@ async def test_only_undelivered_drops_are_sent_when_history_has_some() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("git_clone")
 @run_async
-async def test_price_at_or_above_threshold_is_not_sent() -> None:
-    assert (
-        await run(Scenario(sources=(FakeSource(result=(EXPENSIVE,)),))) == []
-    )
+async def test_price_at_or_above_threshold_sends_only_the_no_match_message() -> (
+    None
+):
+    posted = await run(Scenario(sources=(FakeSource(result=(EXPENSIVE,)),)))
+
+    assert [request.headers["Title"] for request in posted] == [
+        "No train connections"
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("git_clone")
+@run_async
+async def test_no_match_message_is_sent_once_across_runs() -> None:
+    scenario = Scenario(sources=(FakeSource(result=(EXPENSIVE,)),))
+    await run(scenario)
+
+    assert await run(scenario) == []
+    assert await NoMatchStore().load_notified() is True
 
 
 @pytest.mark.unit

@@ -1,11 +1,11 @@
-from train_ticket_prices.ntfy_watch._main import (
-    NtfyWatchMain as NtfyWatchMain,
-)
-from train_ticket_prices.ntfy_watch._ntfy_topic_reader import (
+from train_ticket_prices.notification.ntfy import (
     NtfySince as NtfySince,
 )
-from train_ticket_prices.ntfy_watch._ntfy_topic_reader import (
+from train_ticket_prices.notification.ntfy import (
     NtfyTopicReader as NtfyTopicReader,
+)
+from train_ticket_prices.ntfy_watch._main import (
+    NtfyWatchMain as NtfyWatchMain,
 )
 from train_ticket_prices.ntfy_watch._ntfy_watch_config_service import (
     NtfyWatchConfigService as NtfyWatchConfigService,

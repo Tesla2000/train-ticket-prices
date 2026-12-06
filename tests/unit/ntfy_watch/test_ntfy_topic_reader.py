@@ -21,9 +21,13 @@ MESSAGE_LINES = "\n".join(
 )
 
 
-def reader(transport: httpx.MockTransport) -> NtfyTopicReader:
+def reader(
+    transport: httpx.MockTransport, window: str = "12h"
+) -> NtfyTopicReader:
     return NtfyTopicReader(
-        topic="trains", client=httpx.AsyncClient(transport=transport)
+        topic="trains",
+        window=NtfySince(window),
+        client=httpx.AsyncClient(transport=transport),
     )
 
 
@@ -34,7 +38,7 @@ async def test_returns_only_message_events_oldest_first() -> None:
         lambda _request: httpx.Response(200, text=MESSAGE_LINES)
     )
 
-    result = await reader(transport).read_messages(NtfySince("12h"))
+    result = await reader(transport).read_messages()
 
     assert result == ("a", "b", "c")
 
@@ -48,11 +52,11 @@ async def test_requests_topic_json_polling_the_since_window() -> None:
         seen.append(request)
         return httpx.Response(200, text="")
 
-    await reader(httpx.MockTransport(handler)).read_messages(NtfySince("12h"))
+    await reader(httpx.MockTransport(handler), "30m").read_messages()
 
     assert [
         (request.url.path, request.url.params["since"]) for request in seen
-    ] == [("/trains/json", "12h")]
+    ] == [("/trains/json", "30m")]
 
 
 @pytest.mark.unit
@@ -60,7 +64,7 @@ async def test_requests_topic_json_polling_the_since_window() -> None:
 async def test_http_error_is_returned_as_value() -> None:
     result = await reader(
         httpx.MockTransport(lambda _request: httpx.Response(500))
-    ).read_messages(NtfySince("12h"))
+    ).read_messages()
 
     assert isinstance(result, httpx.HTTPError)
 
@@ -72,7 +76,7 @@ async def test_unreadable_line_is_returned_as_value() -> None:
         httpx.MockTransport(
             lambda _request: httpx.Response(200, text="not json")
         )
-    ).read_messages(NtfySince("12h"))
+    ).read_messages()
 
     assert isinstance(result, ValueError)
 

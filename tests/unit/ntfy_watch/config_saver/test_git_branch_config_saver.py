@@ -84,10 +84,13 @@ async def test_unreachable_remote_is_returned_as_value() -> None:
 @pytest.mark.parametrize(
     "results",
     [
-        pytest.param(("", FAILED), id="hash-object"),
-        pytest.param(("", "blob\n", FAILED), id="mktree"),
-        pytest.param(("", "blob\n", "tree\n", FAILED), id="commit-tree"),
-        pytest.param(("", "blob\n", "tree\n", "commit\n", FAILED), id="push"),
+        pytest.param(("", FAILED), id="list-entries"),
+        pytest.param(("", "", FAILED), id="hash-object"),
+        pytest.param(("", "", "blob\n", FAILED), id="mktree"),
+        pytest.param(("", "", "blob\n", "tree\n", FAILED), id="commit-tree"),
+        pytest.param(
+            ("", "", "blob\n", "tree\n", "commit\n", FAILED), id="push"
+        ),
     ],
 )
 def test_git_failure_is_returned_as_value(

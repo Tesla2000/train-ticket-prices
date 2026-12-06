@@ -2,7 +2,7 @@ from logging import Logger, getLogger
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, InstanceOf
+from pydantic import BaseModel, ConfigDict, Field, InstanceOf, PrivateAttr
 
 from train_ticket_prices.notification.ntfy._ntfy_batch_service import (
     NtfyBatchService,
@@ -13,6 +13,9 @@ from train_ticket_prices.notification.ntfy._ntfy_drop_key_service import (
 from train_ticket_prices.notification.ntfy._ntfy_drop_message_service import (
     NtfyDropMessageService,
 )
+from train_ticket_prices.notification.ntfy._ntfy_topic_reader import (
+    NtfyTopicReader,
+)
 from train_ticket_prices.notification.types import NotificationType
 from train_ticket_prices.price_source import PriceQuote
 
@@ -20,8 +23,10 @@ from train_ticket_prices.price_source import PriceQuote
 class NtfyNotificationService(BaseModel):
     """Queues drops on notify, posts them to ntfy as plain text on flush.
 
-    `sent` holds keys from history; a drop is skipped when its key is in
-    `sent` or already queued, so one train listed by two sources is sent once.
+    The first drop loads the keys of the messages in history. A drop is
+    skipped when its key is in history or already queued, so one train listed
+    by two sources is sent once. When history cannot be read, every drop is
+    skipped.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -38,14 +43,15 @@ class NtfyNotificationService(BaseModel):
     messages: NtfyDropMessageService = Field(
         default_factory=NtfyDropMessageService
     )
-    sent: frozenset[str] = frozenset()
+    history: NtfyTopicReader
     pending: list[PriceQuote] = Field(default_factory=list, exclude=True)
     logger: InstanceOf[Logger] = Field(
         exclude=True, default_factory=lambda: getLogger(__name__)
     )
+    _sent: frozenset[str] | Exception | None = PrivateAttr(default=None)
 
     async def notify(self, quote: PriceQuote) -> None:
-        reason = self._skip_reason(quote)
+        reason = await self._skip_reason(quote)
         if reason is None:
             self.pending.append(quote)
         else:
@@ -69,9 +75,29 @@ class NtfyNotificationService(BaseModel):
     def _key(self, quote: PriceQuote) -> str:
         return self.keys.extract_key(self.messages.format_message(quote))
 
-    def _skip_reason(self, quote: PriceQuote) -> str | None:
+    async def _load_sent(self) -> frozenset[str] | Exception:
+        if self._sent is None:
+            messages = await self.history.read_messages()
+            if isinstance(messages, Exception):
+                self.logger.warning(
+                    "sent history unavailable, notifying nothing: %s",
+                    messages,
+                )
+                self._sent = messages
+            else:
+                self._sent = frozenset(
+                    self.keys.extract_key(line)
+                    for text in messages
+                    for line in text.splitlines()
+                )
+        return self._sent
+
+    async def _skip_reason(self, quote: PriceQuote) -> str | None:
+        sent = await self._load_sent()
+        if isinstance(sent, Exception):
+            return "history unavailable"
         key = self._key(quote)
-        if key in self.sent:
+        if key in sent:
             return "already in history"
         return (
             "already listed this run" if key in self._queued_keys() else None

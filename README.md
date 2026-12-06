@@ -4,14 +4,13 @@ Extracts train ticket prices
 
 ## Configuration
 
-The ntfy watch (`python -m train_ticket_prices.ntfy_watch`) reads its settings from environment variables. All three
-are required; the program fails at startup if any is missing:
+The ntfy watch (`python -m train_ticket_prices.ntfy_watch`) reads its settings from environment variables. The
+config getters are required; the program fails at startup without them. Without notifiers, drops are only logged:
 
 | Variable | Purpose |
 | --- | --- |
 | `SERVICE__CONFIG__GETTER__GETTERS` | JSON list of config getters, asked in order (see below). The config is alert lines, each `origin->destination;start->end;threshold`, for example `warszawa-centralna->krakow-glowny;2026-11-23T06:00->2026-11-23T12:00;50`. |
-| `SERVICE__HISTORY__TOPIC` | Ntfy topic whose recent messages list drops already sent. Read in a 12-hour window. |
-| `SERVICE__NOTIFIER_FACTORY__NOTIFIER__TOPIC` | Ntfy topic that new drops are posted to. |
+| `SERVICE__WATCHER__NOTIFIERS` | JSON list of notifiers (see below). |
 
 The topics can all be the same, which is what the workflow does with the `NTFY_TOPIC` secret. Use a separate
 topic for notifications if you want the config topic to hold only alert lines.
@@ -32,6 +31,13 @@ getter later in the list can stand in once ntfy has dropped the message. A faili
 | --- | --- |
 | `file` | Writes the config as JSON to `path` (default `.price-watch/config.json`). |
 | `git_branch` | Force-pushes `config.json` as a single commit with no parent to the `price-watch-state` branch, only when the config changed. |
+
+Each notifier is given every drop below the threshold:
+
+| Notifier `type` | Does |
+| --- | --- |
+| `ntfy` | Posts new drops to `topic`. A drop already listed in the messages of `history.topic` within `history.window` (default `12h`) is skipped. |
+| `ntfy_no_match` | Posts one message to `topic` when a run found no drop. It stays quiet until a run finds a drop, and remembers this in `no_match.json` on the `price-watch-state` branch. |
 
 ### Config examples
 
@@ -114,8 +120,7 @@ To run one check locally:
 ```sh
 SERVICE__CONFIG__GETTER__GETTERS='[{"type": "ntfy_message", "reader": {"topic": "my-config-topic"}}, {"type": "file"}]' \
 SERVICE__CONFIG__SAVER__SAVERS='[{"type": "file"}]' \
-SERVICE__HISTORY__TOPIC=my-topic \
-SERVICE__NOTIFIER_FACTORY__NOTIFIER__TOPIC=my-topic \
+SERVICE__WATCHER__NOTIFIERS='[{"type": "ntfy", "topic": "my-topic", "history": {"topic": "my-topic"}}, {"type": "ntfy_no_match", "topic": "my-topic"}]' \
 uv run python -m train_ticket_prices.ntfy_watch
 ```
 

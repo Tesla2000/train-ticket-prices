@@ -1,3 +1,7 @@
+from train_ticket_prices.git_state import GitCommandError as GitCommandError
+from train_ticket_prices.git_state import (
+    GitCommandService as GitCommandService,
+)
 from train_ticket_prices.ntfy_watch.config_getter._config_getter_sequence import (
     AnyConfigGetter as AnyConfigGetter,
 )
@@ -9,12 +13,6 @@ from train_ticket_prices.ntfy_watch.config_getter._file_config_getter import (
 )
 from train_ticket_prices.ntfy_watch.config_getter._git_branch_config_getter import (
     GitBranchConfigGetter as GitBranchConfigGetter,
-)
-from train_ticket_prices.ntfy_watch.config_getter._git_command_service import (
-    GitCommandError as GitCommandError,
-)
-from train_ticket_prices.ntfy_watch.config_getter._git_command_service import (
-    GitCommandService as GitCommandService,
 )
 from train_ticket_prices.ntfy_watch.config_getter._ntfy_config_parser import (
     NtfyConfigParser as NtfyConfigParser,
