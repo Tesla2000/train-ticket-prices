@@ -76,8 +76,6 @@ class GitBranchStateService(BaseModel):
         tracking_ref = f"refs/remotes/{self.remote}/{self.branch}"
         fetched = await self.git.run_git(
             "fetch",
-            "--depth",
-            "1",
             self.remote,
             f"+refs/heads/{self.branch}:{tracking_ref}",
         )
