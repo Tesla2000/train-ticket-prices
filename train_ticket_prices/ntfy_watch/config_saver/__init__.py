@@ -10,6 +10,9 @@ from train_ticket_prices.ntfy_watch.config_saver._file_config_saver import (
 from train_ticket_prices.ntfy_watch.config_saver._git_branch_config_saver import (
     GitBranchConfigSaver as GitBranchConfigSaver,
 )
+from train_ticket_prices.ntfy_watch.config_saver._postgres_config_saver import (
+    PostgresConfigSaver as PostgresConfigSaver,
+)
 from train_ticket_prices.ntfy_watch.config_saver.types import (
     ConfigSaverType as ConfigSaverType,
 )
@@ -20,4 +23,5 @@ __all__ = [
     "ConfigSaverType",
     "FileConfigSaver",
     "GitBranchConfigSaver",
+    "PostgresConfigSaver",
 ]

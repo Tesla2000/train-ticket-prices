@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit import psycopg_stub  # ruff: ignore[unused-import] installs the stub
 from train_ticket_prices.git_state import GitCommandService
 
 

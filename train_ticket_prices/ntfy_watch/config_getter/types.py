@@ -5,3 +5,4 @@ class ConfigGetterType(StrEnum):
     NTFY_MESSAGE = auto()
     FILE = auto()
     GIT_BRANCH = auto()
+    POSTGRES = auto()
