@@ -10,9 +10,12 @@ from train_ticket_prices.ntfy_watch.config_saver._file_config_saver import (
 from train_ticket_prices.ntfy_watch.config_saver._git_branch_config_saver import (
     GitBranchConfigSaver,
 )
+from train_ticket_prices.ntfy_watch.config_saver._postgres_config_saver import (
+    PostgresConfigSaver,
+)
 
 AnyConfigSaver = Annotated[
-    FileConfigSaver | GitBranchConfigSaver,
+    FileConfigSaver | GitBranchConfigSaver | PostgresConfigSaver,
     Field(discriminator="type"),
 ]
 

@@ -13,9 +13,15 @@ from train_ticket_prices.ntfy_watch.config_getter._git_branch_config_getter impo
 from train_ticket_prices.ntfy_watch.config_getter._ntfy_message_config_getter import (
     NtfyMessageConfigGetter,
 )
+from train_ticket_prices.ntfy_watch.config_getter._postgres_config_getter import (
+    PostgresConfigGetter,
+)
 
 AnyConfigGetter = Annotated[
-    NtfyMessageConfigGetter | FileConfigGetter | GitBranchConfigGetter,
+    NtfyMessageConfigGetter
+    | FileConfigGetter
+    | GitBranchConfigGetter
+    | PostgresConfigGetter,
     Field(discriminator="type"),
 ]
 

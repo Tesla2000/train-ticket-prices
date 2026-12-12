@@ -1,24 +1,30 @@
 import json
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import AsyncMock, patch
 
 import httpx
+import psycopg
 import pytest
-from pydantic import BaseModel, Field, InstanceOf
+from pydantic import BaseModel, Field, InstanceOf, ValidationError
 
 from tests.unit.notification.test_notification_services import (
     QUOTE,
     message,
 )
+from tests.unit.postgres.fakes import URL
 from tests.unit.price_source.fixtures import run_async
 from train_ticket_prices.notification.ntfy import (
+    NtfyDropKeyService,
     NtfyNotificationService,
     NtfyTopicReader,
 )
+from train_ticket_prices.postgres import PostgresSentStore
 from train_ticket_prices.price_source import BilkomPriceQuote, PriceSourceType
 
 DROP_COUNT = 60
 MAX_BODY_BYTES = 4000
+KEY = NtfyDropKeyService().extract_key(message(QUOTE))
 BILKOM_QUOTE = BilkomPriceQuote.model_validate(
     QUOTE.model_dump() | {"source": PriceSourceType.BILKOM}
 )
@@ -250,3 +256,98 @@ async def test_unreadable_history_skips_every_drop() -> None:
         None,
         [],
     )
+
+
+def sent_notifier(ntfy: FakeNtfy | None = None) -> NtfyNotificationService:
+    handler = (ntfy or FakeNtfy()).handle
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return NtfyNotificationService(
+        topic="trains",
+        client=client,
+        history=PostgresSentStore(url=URL),
+    )
+
+
+@pytest.mark.unit
+def test_notifier_needs_history() -> None:
+    with pytest.raises(ValidationError):
+        NtfyNotificationService(topic="trains")
+
+
+@pytest.mark.unit
+def test_history_config_picks_topic_reader_or_sent_store() -> None:
+    topic_history = NtfyNotificationService.model_validate(
+        {"topic": "trains", "history": {"topic": "trains"}}
+    )
+    sent_history = NtfyNotificationService.model_validate(
+        {"topic": "trains", "history": {"url": URL}}
+    )
+
+    assert isinstance(topic_history.history, NtfyTopicReader)
+    assert isinstance(sent_history.history, PostgresSentStore)
+
+
+@pytest.mark.unit
+@run_async
+async def test_sent_store_skips_drop_already_sent() -> None:
+    drop_notifier = sent_notifier()
+    read_messages = AsyncMock(return_value=(message(QUOTE),))
+
+    with patch.object(PostgresSentStore, "read_messages", read_messages):
+        await drop_notifier.notify(QUOTE)
+
+    assert drop_notifier.pending == []
+
+
+@pytest.mark.unit
+@run_async
+async def test_sent_store_records_keys_of_each_posted_batch() -> None:
+    ntfy = FakeNtfy()
+    drop_notifier = sent_notifier(ntfy)
+    read_messages = AsyncMock(return_value=())
+    record_sent = AsyncMock(return_value=None)
+
+    with (
+        patch.object(PostgresSentStore, "read_messages", read_messages),
+        patch.object(PostgresSentStore, "record_sent", record_sent),
+    ):
+        await drop_notifier.notify(QUOTE)
+        result = await drop_notifier.flush()
+
+    assert result is None
+    assert len(ntfy.posted) == 1
+    record_sent.assert_awaited_once_with(tuple(message(QUOTE).splitlines()))
+
+
+@pytest.mark.unit
+@run_async
+async def test_unrecorded_batch_is_still_posted() -> None:
+    ntfy = FakeNtfy()
+    drop_notifier = sent_notifier(ntfy)
+    read_messages = AsyncMock(return_value=())
+    record_sent = AsyncMock(return_value=psycopg.OperationalError("down"))
+
+    with (
+        patch.object(PostgresSentStore, "read_messages", read_messages),
+        patch.object(PostgresSentStore, "record_sent", record_sent),
+    ):
+        await drop_notifier.notify(QUOTE)
+        result = await drop_notifier.flush()
+
+    assert result is None
+    assert len(ntfy.posted) == 1
+
+
+@pytest.mark.unit
+@run_async
+async def test_unreadable_sent_store_skips_every_drop() -> None:
+    ntfy = FakeNtfy()
+    drop_notifier = sent_notifier(ntfy)
+    read_messages = AsyncMock(return_value=psycopg.OperationalError("down"))
+
+    with patch.object(PostgresSentStore, "read_messages", read_messages):
+        await drop_notifier.notify(QUOTE)
+
+    assert drop_notifier.pending == []
+    assert await drop_notifier.flush() is None
+    assert ntfy.posted == []

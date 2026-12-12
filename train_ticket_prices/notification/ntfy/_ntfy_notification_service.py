@@ -17,16 +17,18 @@ from train_ticket_prices.notification.ntfy._ntfy_topic_reader import (
     NtfyTopicReader,
 )
 from train_ticket_prices.notification.types import NotificationType
+from train_ticket_prices.postgres import PostgresSentStore
 from train_ticket_prices.price_source import PriceQuote
 
 
 class NtfyNotificationService(BaseModel):
     """Queues drops on notify, posts them to ntfy as plain text on flush.
 
-    The first drop loads the keys of the messages in history. A drop is
-    skipped when its key is in history or already queued, so one train listed
-    by two sources is sent once. When history cannot be read, every drop is
-    skipped.
+    The first drop loads the keys of the drops already sent, read from history
+    as text lines whichever kind of history it is. Each batch posted is recorded
+    in history. A drop is skipped when its key is already sent or queued, so one
+    train listed by two sources is sent once. When the sent keys cannot be read,
+    every drop is skipped.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -43,7 +45,7 @@ class NtfyNotificationService(BaseModel):
     messages: NtfyDropMessageService = Field(
         default_factory=NtfyDropMessageService
     )
-    history: NtfyTopicReader
+    history: NtfyTopicReader | PostgresSentStore
     pending: list[PriceQuote] = Field(default_factory=list, exclude=True)
     logger: InstanceOf[Logger] = Field(
         exclude=True, default_factory=lambda: getLogger(__name__)
@@ -77,20 +79,23 @@ class NtfyNotificationService(BaseModel):
 
     async def _load_sent(self) -> frozenset[str] | Exception:
         if self._sent is None:
-            messages = await self.history.read_messages()
-            if isinstance(messages, Exception):
+            self._sent = await self._read_sent()
+            if isinstance(self._sent, Exception):
                 self.logger.warning(
                     "sent history unavailable, notifying nothing: %s",
-                    messages,
-                )
-                self._sent = messages
-            else:
-                self._sent = frozenset(
-                    self.keys.extract_key(line)
-                    for text in messages
-                    for line in text.splitlines()
+                    self._sent,
                 )
         return self._sent
+
+    async def _read_sent(self) -> frozenset[str] | Exception:
+        texts = await self.history.read_messages()
+        if isinstance(texts, Exception):
+            return texts
+        return frozenset(
+            self.keys.extract_key(line)
+            for text in texts
+            for line in text.splitlines()
+        )
 
     async def _skip_reason(self, quote: PriceQuote) -> str | None:
         sent = await self._load_sent()
@@ -113,7 +118,13 @@ class NtfyNotificationService(BaseModel):
             error = await self._post(content)
             if error is not None:
                 return error
+            await self._record(content)
         return None
+
+    async def _record(self, content: str) -> None:
+        error = await self.history.record_sent(tuple(content.splitlines()))
+        if error is not None:
+            self.logger.error("sent drops not recorded: %s", error)
 
     async def _post(self, content: str) -> httpx.HTTPError | None:
         try:

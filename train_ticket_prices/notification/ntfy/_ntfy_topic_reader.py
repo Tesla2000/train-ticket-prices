@@ -77,6 +77,11 @@ class NtfyTopicReader(BaseModel):
             return response
         return self._messages(response.text)
 
+    @staticmethod
+    async def record_sent(_posted: tuple[str, ...]) -> Exception | None:
+        # The topic keeps every message posted to it, so there is nothing to add.
+        return None
+
     async def _fetch(self) -> httpx.Response | httpx.HTTPError:
         try:
             response = await self.client.get(

@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from train_ticket_prices.git_state._git_branch_state_service import (
@@ -6,6 +8,7 @@ from train_ticket_prices.git_state._git_branch_state_service import (
 from train_ticket_prices.git_state._git_command_service import (
     GitCommandError,
 )
+from train_ticket_prices.git_state.types import NoMatchStoreType
 
 
 class NoMatchState(BaseModel):
@@ -21,6 +24,7 @@ class NoMatchStore(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    type: Literal[NoMatchStoreType.GIT_BRANCH] = NoMatchStoreType.GIT_BRANCH
     file_name: str = "no_match.json"
     state: GitBranchStateService = Field(default_factory=GitBranchStateService)
 

@@ -23,6 +23,7 @@ has a config wins. A failing one, such as an ntfy message with an invalid alert,
 | `ntfy_message` | The newest message containing `;` on `reader.topic`, parsed into alerts. Ntfy keeps messages for 12 hours. |
 | `file` | The config saved as JSON at `path` (default `.price-watch/config.json`). |
 | `git_branch` | The config saved as `config.json` on the `price-watch-state` branch of the `origin` remote. |
+| `postgres` | The config saved as text in the `config` row of the `price_watch_config` table (`table_name` and `key` can be changed). The connection URL is `POSTGRES_URL`, or `store.url` when given. A missing table or row means no config. |
 
 The config found is then given to every saver in `SERVICE__CONFIG__SAVER__SAVERS` (a JSON list, default empty), so a
 getter later in the list can stand in once ntfy has dropped the message. A failing saver is logged and skipped:
@@ -31,6 +32,7 @@ getter later in the list can stand in once ntfy has dropped the message. A faili
 | --- | --- |
 | `file` | Writes the config as JSON to `path` (default `.price-watch/config.json`). |
 | `git_branch` | Force-pushes `config.json` as a single commit with no parent to the `price-watch-state` branch, only when the config changed. |
+| `postgres` | Upserts the config into the `price_watch_config` table, creating it on first save, only when the config changed. |
 
 Each notifier is given every drop below the threshold:
 
@@ -101,6 +103,10 @@ SERVICE__CONFIG__SAVER__SAVERS='[{"type": "file"}]'
 SERVICE__CONFIG__GETTER__GETTERS='[{"type": "ntfy_message", "reader": {"topic": "my-config-topic"}}, {"type": "git_branch"}]'
 SERVICE__CONFIG__SAVER__SAVERS='[{"type": "git_branch"}]'
 
+# Postgres, with POSTGRES_URL set in the environment. Table and key are optional.
+SERVICE__CONFIG__GETTER__GETTERS='[{"type": "ntfy_message", "reader": {"topic": "my-config-topic"}}, {"type": "postgres", "store": {"table_name": "price_watch_config", "key": "config"}}]'
+SERVICE__CONFIG__SAVER__SAVERS='[{"type": "postgres"}]'
+
 # Only a hand-written JSON file, with no ntfy at all.
 SERVICE__CONFIG__GETTER__GETTERS='[{"type": "file", "path": "my-config.json"}]'
 
@@ -128,10 +134,12 @@ uv run python -m train_ticket_prices.ntfy_watch
 
 The `price-watch` GitHub workflow does the checking. GitHub's cron is best-effort and often never fires, so the workflow
 has no `schedule` trigger. Instead, Google Cloud Scheduler dispatches it every 5 minutes, 08:00-23:55 Warsaw time.
-Both stay within their free tiers. The workflow needs the `NTFY_TOPIC` repository secret.
+Both stay within their free tiers. The workflow needs the `NTFY_TOPIC` and `POSTGRES_URL` repository secrets.
 
-The workflow gets the config from ntfy, falls back to the `price-watch-state` branch, and saves the config it found to
-that branch, which always holds a single commit. Don't merge that branch or base work on it.
+The workflow gets the config from ntfy, then from the `price_watch_config` table, and saves the config it found to that
+table. Drops already sent are kept in `price_watch_sent` for 12 hours, and the no-match flag in `price_watch_config`
+under the `no_match` key. The `price-watch-state` branch is only a last fallback for the config while the table is
+filled, since the workflow no longer pushes to it. Remove that getter once the table holds the config.
 
 Ntfy is called from GitHub, not from Google Cloud: ntfy.sh rate-limits free use per IP, and Google Cloud's
 outgoing IPs are shared and already over that limit.
