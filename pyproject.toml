@@ -26,6 +26,9 @@ Homepage = "https://github.com/Tesla2000/train-ticket-prices"
 Issues = "https://github.com/Tesla2000/train-ticket-prices/issues"
 Coverage = "https://codecov.io/gh/Tesla2000/train-ticket-prices"
 
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
+
 [dependency-groups]
 test = [
     "pytest>=8.4.2",

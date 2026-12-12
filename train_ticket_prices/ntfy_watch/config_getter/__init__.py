@@ -20,6 +20,9 @@ from train_ticket_prices.ntfy_watch.config_getter._ntfy_config_parser import (
 from train_ticket_prices.ntfy_watch.config_getter._ntfy_message_config_getter import (
     NtfyMessageConfigGetter as NtfyMessageConfigGetter,
 )
+from train_ticket_prices.ntfy_watch.config_getter._postgres_config_getter import (
+    PostgresConfigGetter as PostgresConfigGetter,
+)
 from train_ticket_prices.ntfy_watch.config_getter.types import (
     ConfigGetterType as ConfigGetterType,
 )
@@ -34,4 +37,5 @@ __all__ = [
     "GitCommandService",
     "NtfyConfigParser",
     "NtfyMessageConfigGetter",
+    "PostgresConfigGetter",
 ]

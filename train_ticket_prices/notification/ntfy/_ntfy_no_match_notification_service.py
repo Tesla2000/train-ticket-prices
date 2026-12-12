@@ -1,12 +1,18 @@
 from logging import Logger, getLogger
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, InstanceOf, PrivateAttr
 
 from train_ticket_prices.git_state import NoMatchStore
 from train_ticket_prices.notification.types import NotificationType
+from train_ticket_prices.postgres import PostgresNoMatchStore
 from train_ticket_prices.price_source import PriceQuote
+
+AnyNoMatchStore = Annotated[
+    NoMatchStore | PostgresNoMatchStore,
+    Field(discriminator="type"),
+]
 
 
 class NtfyNoMatchNotificationService(BaseModel):
@@ -30,7 +36,7 @@ class NtfyNoMatchNotificationService(BaseModel):
     client: InstanceOf[httpx.AsyncClient] = Field(
         exclude=True, default_factory=httpx.AsyncClient
     )
-    store: NoMatchStore = Field(default_factory=NoMatchStore)
+    store: AnyNoMatchStore = Field(default_factory=NoMatchStore)
     logger: InstanceOf[Logger] = Field(
         exclude=True, default_factory=lambda: getLogger(__name__)
     )

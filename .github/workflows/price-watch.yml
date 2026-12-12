@@ -4,10 +4,6 @@ name: price-watch
 on:
   workflow_dispatch:
 
-# The git_branch config saver pushes the newest config to the price-watch-state branch.
-permissions:
-  contents: write
-
 concurrency:
   group: price-watch
   cancel-in-progress: false
@@ -23,13 +19,15 @@ jobs:
 
       - name: Check prices and notify new drops
         env:
-          # The newest ntfy config message, else the copy saved on the price-watch-state branch.
+          # Postgres holds the config, the sent drops and the no-match flag. POSTGRES_URL is read from the environment.
+          POSTGRES_URL: ${{ secrets.POSTGRES_URL }}
+          # The newest ntfy config message, else the row in Postgres, else the legacy copy on the price-watch-state branch.
           SERVICE__CONFIG__GETTER__GETTERS: >-
             [{"type": "ntfy_message", "reader": {"topic": "${{ secrets.NTFY_TOPIC }}"}},
+            {"type": "postgres"},
             {"type": "git_branch"}]
-          SERVICE__CONFIG__SAVER__SAVERS: '[{"type": "git_branch"}]'
+          SERVICE__CONFIG__SAVER__SAVERS: '[{"type": "postgres"}]'
           SERVICE__WATCHER__NOTIFIERS: >-
-            [{"type": "ntfy", "topic": "${{ secrets.NTFY_TOPIC }}",
-            "history": {"topic": "${{ secrets.NTFY_TOPIC }}"}},
-            {"type": "ntfy_no_match", "topic": "${{ secrets.NTFY_TOPIC }}"}]
+            [{"type": "ntfy", "topic": "${{ secrets.NTFY_TOPIC }}", "history": {}},
+            {"type": "ntfy_no_match", "topic": "${{ secrets.NTFY_TOPIC }}", "store": {"type": "postgres"}}]
         run: uv run python -m train_ticket_prices.ntfy_watch
